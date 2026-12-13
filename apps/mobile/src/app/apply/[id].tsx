@@ -2,17 +2,34 @@ import * as Clipboard from 'expo-clipboard';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import Animated, { FadeIn, FadeInDown, ZoomIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FormSheet } from '../../components/FormSheet';
 import { InkButton } from '../../design/Buttons';
 import { alpha, Motif } from '../../design/Motif';
 import { Stamp } from '../../design/Stamp';
 import { font, hash, ink, inkFor, motifFor, ticketNo, usePaper } from '../../design/tokens';
 import { Body, Display, Mono, MonoBold, Serif } from '../../design/type';
-import { fetchAnswers, fetchApplication, fetchProfile, reportApplication, saveAnswers } from '../../lib/api';
+import { fetchAnswers, fetchApplication, fetchGreenhouseQuestions, fetchProfile, greenhouseTarget, reportApplication, saveAnswers } from '../../lib/api';
 import { bus } from '../../lib/bus';
-import { answerSheet, BANK_KEYS, missingCount, resumeHtml, saveResumePdf, tailorResume, type Answer } from '../../lib/guided';
+import {
+  answerSheet,
+  BANK_KEYS,
+  buildFillScript,
+  formUrl,
+  missingCount,
+  planFill,
+  resumeHtml,
+  resumePdfBase64,
+  saveResumePdf,
+  SOURCE_LABEL,
+  stillNeeded,
+  tailorResume,
+  type Answer,
+  type FillItem,
+  type GhJob,
+} from '../../lib/guided';
 import { success, tick } from '../../lib/haptics';
 import { fetchResume, type Resume } from '../../lib/resume';
 import type { Application, AppStatus, Profile } from '../../lib/types';
@@ -25,6 +42,14 @@ const GROUPS: { key: Answer['group']; label: string }[] = [
   { key: 'note', label: 'short answer' },
 ];
 const SENT: AppStatus[] = ['applied', 'viewed', 'interview', 'offer', 'rejected'];
+/** The in-app, pre-filled form needs a native WebView. */
+const CAN_FILL = Platform.OS !== 'web';
+
+interface Greenhouse {
+  board: string;
+  id: string;
+  job: GhJob;
+}
 
 /**
  * Guided apply: everything for one application on one page.
@@ -42,6 +67,8 @@ export default function GuidedApply() {
   const [opened, setOpened] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [gh, setGh] = useState<Greenhouse | null>(null);
+  const [form, setForm] = useState<{ url: string; script: string } | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -64,6 +91,20 @@ export default function GuidedApply() {
     };
   }, [id]);
 
+  // Greenhouse: read this form's own questions so we can answer them and fill the real page.
+  const ghJobRef = app?.job.ats === 'greenhouse' ? app.job : null;
+  useEffect(() => {
+    if (!ghJobRef) return;
+    let alive = true;
+    greenhouseTarget(ghJobRef)
+      .then(async (t) => (t ? { ...t, job: await fetchGreenhouseQuestions(t.board, t.id) } : null))
+      .then((g) => alive && setGh(g))
+      .catch(() => {}); // no questions: the generic answer sheet still works
+    return () => {
+      alive = false;
+    };
+  }, [ghJobRef]);
+
   const parsed = resume?.status === 'confirmed' || resume?.status === 'parsed' ? resume.parsed : null;
   const tailored = useMemo(() => (app && parsed ? tailorResume(parsed, app.job) : null), [app, parsed]);
   const sheet = useMemo(
@@ -74,6 +115,13 @@ export default function GuidedApply() {
           })
         : [],
     [app, profile, parsed, bank, tailored],
+  );
+  const plan = useMemo(
+    () =>
+      gh && app && sheet.length
+        ? planFill({ job: gh.job, jobLocation: app.job.location, sheet, bank, workCountries: profile?.work_countries ?? [] })
+        : null,
+    [gh, app, sheet, bank, profile],
   );
 
   if (app === undefined) return <View style={{ flex: 1, backgroundColor: p.paper }} />;
@@ -88,7 +136,7 @@ export default function GuidedApply() {
   const job = app.job;
   const c = inkFor(job.company_name);
   const sent = SENT.includes(app.status);
-  const left = missingCount(sheet);
+  const left = plan ? stillNeeded(plan).length : missingCount(sheet);
 
   const report = async (status: AppStatus) => {
     setBusy(status);
@@ -120,12 +168,45 @@ export default function GuidedApply() {
     setOpened(true);
   };
 
+  // Fill the real form in the app: tailored PDF attached, answers typed in. The student taps Submit.
+  const openFilled = async () => {
+    if (!gh || !plan) return;
+    setBusy('form');
+    setError(null);
+    try {
+      const name = (tailored?.resume.name ?? 'Resume').replace(/[^\p{L}\p{N}]+/gu, '_');
+      const file = tailored
+        ? { base64: await resumePdfBase64(resumeHtml(tailored.resume, tailored.matched, { printerMargins: Platform.OS === 'ios' })), name: `${name}_${job.company_name.replace(/[^\p{L}\p{N}]+/gu, '_')}.pdf`, type: 'application/pdf' }
+        : null;
+      if (app.status !== 'needs_user') {
+        reportApplication(app.id, 'needs_user')
+          .then(() => {
+            setApp((a) => (a ? { ...a, status: 'needs_user', method: 'guided' } : a));
+            bus.emit('ledger');
+          })
+          .catch(() => {});
+      }
+      setForm({ url: formUrl(gh.board, gh.id), script: buildFillScript(plan, file) });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const savePlanAnswer = async (key: string, value: string) => {
+    const v = value.trim();
+    if (!v || bank[key] === v) return;
+    setBank((b) => ({ ...b, [key]: v }));
+    await saveAnswers({ [key]: v }).catch((e) => setError((e as Error).message));
+  };
+
   const savePdf = async () => {
     if (!tailored) return;
     setBusy('pdf');
     setError(null);
     try {
-      await saveResumePdf(resumeHtml(tailored.resume, tailored.matched), `${tailored.resume.name ?? 'Resume'} – ${job.company_name}`);
+      await saveResumePdf(resumeHtml(tailored.resume, tailored.matched, { printerMargins: Platform.OS === 'ios' }), `${tailored.resume.name ?? 'Resume'} – ${job.company_name}`);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -207,9 +288,18 @@ export default function GuidedApply() {
         <Step
           n={2}
           title="Answers, ready to paste"
-          line={left ? `${left} still need you. Fill them once and we remember them for every form.` : 'Everything a standard form asks. Tap to copy.'}
+          line={
+            plan
+              ? left
+                ? `${left} required question${left === 1 ? '' : 's'} on their form still need${left === 1 ? 's' : ''} you. Answer once and we remember it.`
+                : `Every question on ${job.company_name}'s form, answered from what you told us.`
+              : left
+                ? `${left} still need you. Fill them once and we remember them for every form.`
+                : 'Everything a standard form asks. Tap to copy.'
+          }
         >
-          {GROUPS.map((g) => {
+          {plan && <PlanList items={plan} onSave={savePlanAnswer} />}
+          {!plan && GROUPS.map((g) => {
             const rows = sheet.filter((a) => a.group === g.key && (a.value != null || a.editable || g.key !== 'links'));
             if (!rows.length) return null;
             return (
@@ -224,11 +314,32 @@ export default function GuidedApply() {
         </Step>
 
         {/* 3 · send */}
-        <Step n={3} title={sent ? 'Sent. Now the waiting.' : 'Send it on their form'} line={sent ? 'Tell us when you hear back, so your ledger stays true.' : `Opens ${job.company_name}'s own application page. Attach the PDF, paste the answers, submit.`}>
-          {!sent && (
-            <View style={{ flexDirection: 'row' }}>
-              <InkButton label="Open application form" sub={`${job.ats} · ${opened ? 'open it again' : 'in-app browser'}`} onPress={openForm} />
+        <Step
+          n={3}
+          title={sent ? 'Sent. Now the waiting.' : 'Send it on their form'}
+          line={
+            sent
+              ? 'Tell us when you hear back, so your ledger stays true.'
+              : plan && CAN_FILL
+                ? `Opens ${job.company_name}'s own form with your answers and tailored resume already in. Check it, tick what's yours to tick, tap Submit.`
+                : `Opens ${job.company_name}'s own application page. Attach the PDF, paste the answers, submit.`
+          }
+        >
+          {!sent && plan && CAN_FILL && (
+            <View style={{ flexDirection: 'row', marginBottom: 12 }}>
+              <InkButton label="Open the form, filled in" sub="you review · you tap submit" busy={busy === 'form'} onPress={openFilled} />
             </View>
+          )}
+          {!sent && plan && CAN_FILL ? (
+            <Pressable onPress={openForm} hitSlop={8} style={{ alignSelf: 'flex-start' }}>
+              <Mono color={p.inkSoft} style={{ textTransform: 'none' }}>Or open it blank in the browser →</Mono>
+            </Pressable>
+          ) : (
+            !sent && (
+              <View style={{ flexDirection: 'row' }}>
+                <InkButton label="Open application form" sub={`${job.ats} · ${opened ? 'open it again' : 'in-app browser'}`} onPress={openForm} />
+              </View>
+            )
           )}
           {!sent && opened && (
             <Animated.View entering={FadeInDown.springify().damping(15)} style={[styles.card, { borderColor: p.ink, marginTop: 14 }]}>
@@ -260,6 +371,93 @@ export default function GuidedApply() {
           {error && <MonoBold color={ink.pink.bg} style={{ marginTop: 12, textTransform: 'none' }}>{error}</MonoBold>}
         </Step>
       </ScrollView>
+      {form && (
+        <FormSheet
+          visible
+          url={form.url}
+          script={form.script}
+          company={job.company_name}
+          onSubmitted={() => report('applied')}
+          onClose={() => {
+            setForm(null);
+            if (!SENT.includes(app.status)) setOpened(true);
+          }}
+        />
+      )}
+    </View>
+  );
+}
+
+/** Each question on their form and what goes in it. Unanswered ones get an input right here. */
+function PlanList({ items, onSave }: { items: FillItem[]; onSave: (key: string, value: string) => void }) {
+  const p = usePaper();
+  const shown = items.filter((i) => i.source !== 'voluntary');
+  const optional = items.length - shown.length;
+  return (
+    <View>
+      {shown.map((i) => (
+        <PlanRow key={`${i.name}:${i.value ?? ''}`} item={i} onSave={onSave} />
+      ))}
+      {optional > 0 && (
+        <Mono color={p.inkSoft} style={{ textTransform: 'none', marginTop: 10 }}>
+          {optional} optional question{optional === 1 ? '' : 's'} (like gender or pronouns) left blank. Answer them on the form if you want to.
+        </Mono>
+      )}
+    </View>
+  );
+}
+
+function PlanRow({ item, onSave }: { item: FillItem; onSave: (key: string, value: string) => void }) {
+  const p = usePaper();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(item.value ?? '');
+  const canEdit = !!item.saveKey && item.kind !== 'file';
+  const needs = item.value == null && item.source === 'you';
+  const typing = canEdit && (editing || needs);
+  const save = (v: string) => {
+    if (item.saveKey) onSave(item.saveKey, v);
+    setEditing(false);
+  };
+  const tag = item.value == null && item.source !== 'consent' ? (item.required ? 'needs you' : 'optional · left blank') : SOURCE_LABEL[item.source];
+
+  return (
+    <View style={[styles.answer, { borderColor: p.rule, alignItems: 'flex-start' }]}>
+      <View style={{ flex: 1 }}>
+        <Mono color={p.inkSoft} style={{ textTransform: 'none', letterSpacing: 0.3 }}>
+          {item.label}
+          {item.required ? ' *' : ''}
+        </Mono>
+        {typing && item.options?.length ? (
+          <View style={[styles.choices, { marginTop: 6 }]}>
+            {item.options.map((o) => (
+              <Pressable key={o} onPress={() => save(o)} style={[styles.option, { borderColor: p.ink, backgroundColor: o === item.value ? ink.green.bg : 'transparent' }]}>
+                <Body size={14} color={o === item.value ? ink.green.on : p.ink}>{o}</Body>
+              </Pressable>
+            ))}
+          </View>
+        ) : typing ? (
+          <TextInput
+            value={draft}
+            onChangeText={setDraft}
+            onBlur={() => save(draft)}
+            onSubmitEditing={() => save(draft)}
+            multiline={item.kind === 'textarea'}
+            placeholder={item.required ? 'needed for this form' : 'optional'}
+            placeholderTextColor={alpha(p.ink, 0.35)}
+            style={[styles.input, { color: p.ink, borderColor: needs && item.required ? ink.yellow.bg : p.ink }, item.kind === 'textarea' && { minHeight: 92 }]}
+          />
+        ) : (
+          <Pressable onLongPress={() => canEdit && setEditing(true)} disabled={!canEdit}>
+            <Body size={16} color={item.value == null ? p.inkSoft : p.ink} style={{ lineHeight: 22 }} numberOfLines={item.kind === 'textarea' ? 4 : 2}>
+              {item.value ?? (item.source === 'consent' ? 'You tick this on the form' : '—')}
+            </Body>
+          </Pressable>
+        )}
+        <Mono color={item.value == null && item.required && item.source === 'you' ? ink.pink.bg : p.inkSoft} style={{ fontSize: 9, textTransform: 'none', letterSpacing: 0.2, marginTop: 3 }}>
+          {tag}
+          {canEdit && !typing ? ' · hold to change' : ''}
+        </Mono>
+      </View>
     </View>
   );
 }
@@ -382,4 +580,5 @@ const styles = StyleSheet.create({
   copy: { borderWidth: 2, borderRadius: 99, paddingHorizontal: 12, paddingVertical: 7 },
   choices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
   choice: { borderWidth: 2, borderRadius: 99, paddingHorizontal: 14, paddingVertical: 10 },
+  option: { borderWidth: 1.5, borderRadius: 99, paddingHorizontal: 12, paddingVertical: 6 },
 });

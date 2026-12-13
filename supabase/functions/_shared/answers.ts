@@ -33,7 +33,7 @@ export interface Answer {
 }
 
 /** answers_bank keys the sheet can save. */
-export const BANK_KEYS = ['start_date', 'notice_period', 'expected_pay', 'relocate', 'current_city', 'pronouns'] as const;
+export const BANK_KEYS = ['start_date', 'notice_period', 'expected_pay', 'current_pay', 'relocate', 'current_city', 'pronouns'] as const;
 
 const first = (name: string) => name.split(/\s+/)[0];
 const last = (name: string) => name.split(/\s+/).slice(1).join(' ');

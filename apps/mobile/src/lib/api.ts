@@ -3,6 +3,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { DEMO_JOBS } from './demo';
 import { isDemo, supabase } from './supabase';
+import { parseGreenhouseUrl, questionsUrl, type GhJob } from './guided';
 import type { Application, AppStatus, Job, Profile, SwipeDir } from './types';
 
 const demo = {
@@ -153,4 +154,22 @@ export async function completeOnboarding(patch: Partial<Omit<Profile, 'id' | 'on
 export async function resetDemoOnboarding(): Promise<void> {
   demo.profile.onboarded_at = null;
   await AsyncStorage.removeItem(DEMO_ONBOARDED).catch(() => {});
+}
+
+/** Board and job id of a Greenhouse posting, even when it is embedded on the company's own careers site. */
+export async function greenhouseTarget(job: Job): Promise<{ board: string; id: string } | null> {
+  if (job.ats !== 'greenhouse') return null;
+  const direct = parseGreenhouseUrl(job.apply_url);
+  if (direct || isDemo) return direct;
+  const row = must(
+    await supabase!.from('jobs').select('external_id, company:companies(board_token)').eq('id', job.id).maybeSingle(),
+  ) as unknown as { external_id: string; company: { board_token: string } | null } | null;
+  return row?.company?.board_token ? { board: row.company.board_token, id: row.external_id } : null;
+}
+
+/** The questions on a Greenhouse application form (public Job Board API). */
+export async function fetchGreenhouseQuestions(board: string, id: string): Promise<GhJob> {
+  const res = await fetch(questionsUrl(board, id));
+  if (!res.ok) throw new Error(`Greenhouse said ${res.status}`);
+  return (await res.json()) as GhJob;
 }

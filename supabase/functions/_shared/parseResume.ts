@@ -13,21 +13,38 @@ export interface Education {
   gradYear: number | null;
   expected: boolean;
   dates: string | null;
+  location?: string | null;
+  /** Other lines under the entry, as written: "Relevant Courses: …", "Minor in …". */
+  details?: string[];
 }
 export interface Experience {
   company: string;
   title: string | null;
   location: string | null;
   dates: string | null;
+  /** "(6 months)", as written next to the dates. */
+  duration?: string | null;
   bullets: string[];
 }
 export interface Project {
   name: string;
   stack: string[];
+  /** The stack line exactly as written, e.g. "Llama 3.1 (Groq)" keeps its brackets. */
+  stackText?: string | null;
+  /** Text after a link label on the title line, e.g. "ISF Dubai 2025 Finalist (top of 10,000+)". */
+  note?: string | null;
   bullets: string[];
 }
 export interface SkillGroup {
   label: string | null;
+  items: string[];
+  /** The line exactly as written ("AWS (2× Certified), Git & GitHub"); `items` are the canonical skills for matching. */
+  text?: string;
+}
+/** A section the parser doesn't structure (certifications, achievements, activities, summary…), kept word for word. */
+export interface ExtraSection {
+  section: string;
+  title: string;
   items: string[];
 }
 export interface ParsedResume {
@@ -44,6 +61,9 @@ export interface ParsedResume {
   skills: string[];
   skillGroups: SkillGroup[];
   sections: string[];
+  /** Each section's heading as the student wrote it, e.g. { skills: "Skills Summary" }. */
+  headings?: Record<string, string>;
+  extras?: ExtraSection[];
   warnings: string[];
 }
 
@@ -107,16 +127,49 @@ function headingOf(line: string): Section | null {
 /* ------------------------------------------------------------------ helpers */
 
 /** Drops trailing link labels like "| Live", "| GitHub", "| Demo". */
-const dropLinkLabels = (s: string) => s.replace(/\s*\|\s*(live|github|gitlab|link|demo|website|site|code|repo|source)\b.*$/i, '');
+const LINK_LABEL_RE = /\s*\|\s*(live|github|gitlab|link|demo|website|site|code|repo|source)\b(.*)$/i;
+const dropLinkLabels = (s: string) => s.replace(LINK_LABEL_RE, '');
 const clean = (s: string) => s.replace(/\s+/g, ' ').replace(/^[\s|,;–-]+|[\s|,;–-]+$/g, '').trim();
 const isBullet = (l: string) => BULLET_RE.test(l);
 const stripBullet = (l: string) => clean(l.replace(BULLET_RE, ''));
 const years = (s: string) => [...s.matchAll(/\b(19|20)\d{2}\b/g)].map((m) => Number(m[0]));
 
+// What can end a location: a two-letter code (MA, UP), an Indian state or UT, a country, or "Remote".
+// Anything else after a comma ("Intern, Swiggy", "Technology, Hyderabad") is part of the name, not a place.
+const PLACE_TAIL = new RegExp(
+  '^(?:remote|hybrid|' +
+    [
+      'andhra pradesh', 'arunachal pradesh', 'assam', 'bihar', 'chhattisgarh', 'goa', 'gujarat', 'haryana', 'himachal pradesh',
+      'jharkhand', 'karnataka', 'kerala', 'madhya pradesh', 'maharashtra', 'manipur', 'meghalaya', 'mizoram', 'nagaland',
+      'odisha', 'orissa', 'punjab', 'rajasthan', 'sikkim', 'tamil nadu', 'telangana', 'tripura', 'uttar pradesh',
+      'uttarakhand', 'west bengal', 'delhi', 'new delhi', 'ncr', 'delhi ncr', 'jammu and kashmir', 'jammu & kashmir',
+      'ladakh', 'puducherry', 'pondicherry', 'chandigarh',
+      'india', 'usa', 'united states', 'united states of america', 'uk', 'united kingdom', 'canada', 'germany', 'singapore',
+      'uae', 'united arab emirates', 'australia', 'netherlands', 'ireland', 'france', 'japan',
+    ].join('|') +
+    ')(?:,\\s*(?:india|usa|us|uk))?$',
+  'i',
+);
+const isPlaceTail = (s: string) => {
+  const t = s.trim().replace(/\.$/, '');
+  return /^[A-Z]{2}$/.test(t) || PLACE_TAIL.test(t);
+};
+
+/** "Bengaluru, Karnataka" or "Boston, MA" or "Remote" on a line of its own. */
+function isLocationLine(s: string): boolean {
+  const t = clean(s);
+  if (/^(remote|hybrid)$/i.test(t)) return true;
+  const m = t.match(/^((?:[A-Z][\w.'-]*\s+)?[A-Z][\w.'-]*),\s*(.+)$/);
+  if (!m || t.length >= 45 || TITLE_RE.test(m[1]) || SCHOOL_RE.test(m[1]) || !isPlaceTail(m[2])) return false;
+  // A two-word city only with a city prefix ("New York", "Navi Mumbai"); "Wayfair Boston, MA" is a company and its city.
+  const words = m[1].split(/\s+/);
+  return words.length === 1 || CITY_PREFIX.has(words[0].toLowerCase());
+}
+
 /** Splits "Acme Corp Boston, MA" into ["Acme Corp", "Boston, MA"]. */
 function splitLocation(s: string): [string, string | null] {
-  const m = s.match(/^(.*?)\s+((?:[A-Z][\w.'-]*\s+)?[A-Z][\w.'-]*,\s*[A-Z][A-Za-z.]+(?:\s+[A-Z][A-Za-z.]+)?)\s*$/);
-  if (!m) return [clean(s), null];
+  const m = s.match(/^(.*?)\s+((?:[A-Z][\w.'-]*\s+)?[A-Z][\w.'-]*,\s*([A-Z][A-Za-z.]+(?:\s+[A-Z][A-Za-z.]+)?))\s*$/);
+  if (!m || !isPlaceTail(m[3])) return [clean(s), null];
   let [, head, loc] = m;
   const words = loc.split(/\s+/);
   // Only allow a two-word city when the first word is a typical city prefix ("New York, NY").
@@ -124,6 +177,8 @@ function splitLocation(s: string): [string, string | null] {
     head = `${head} ${words[0]}`;
     loc = words.slice(1).join(' ');
   }
+  const city = loc.split(',')[0];
+  if (TITLE_RE.test(city) || SCHOOL_RE.test(city)) return [clean(s), null];
   return [clean(head), clean(loc)];
 }
 
@@ -144,6 +199,19 @@ function collectBullets(lines: string[]): string[] {
   for (const l of lines) {
     if (isBullet(l)) out.push(stripBullet(l));
     else if (out.length) out[out.length - 1] = clean(`${out[out.length - 1]} ${l}`);
+  }
+  return out.filter(Boolean);
+}
+
+/** Bulleted items with wrapped lines joined back on; a non-bulleted line on its own is an item too. */
+function listItems(lines: string[]): string[] {
+  const out: string[] = [];
+  let lastWasBullet = false;
+  for (const l of lines) {
+    if (isBullet(l)) { out.push(stripBullet(l)); lastWasBullet = true; }
+    else if (lastWasBullet && out.length && /^[a-z(&,]/.test(l)) out[out.length - 1] = clean(`${out[out.length - 1]} ${l}`);
+    else if (lastWasBullet && out.length && !/[.!?)]$/.test(out[out.length - 1])) out[out.length - 1] = clean(`${out[out.length - 1]} ${l}`);
+    else { out.push(clean(l)); lastWasBullet = false; }
   }
   return out.filter(Boolean);
 }
@@ -187,11 +255,13 @@ export function parseResume(raw: string): ParsedResume {
   // 1. Split into sections.
   const sections: Record<string, string[]> = { header: [] };
   const order: string[] = [];
+  const headings: Record<string, string> = {};
   let cur: Section = 'header';
   for (const l of lines) {
     const h = headingOf(l);
     if (h) {
       cur = h;
+      headings[cur] ??= clean(l).replace(/:$/, '');
       if (!sections[cur]) {
         sections[cur] = [];
         order.push(cur);
@@ -251,6 +321,13 @@ export function parseResume(raw: string): ParsedResume {
       }
     }
   }
+  // Otherwise a "Hyderabad, Telangana" piece of the contact line.
+  if (!location) {
+    for (const l of header) {
+      const piece = l.split(/\s*[|·•]\s*/).find((x) => isLocationLine(x) && !/^(remote|hybrid)$/i.test(x.trim()));
+      if (piece) { location = clean(piece); break; }
+    }
+  }
   if (!name) warnings.push('Could not find your name at the top.');
   if (!email) warnings.push('No email address found.');
 
@@ -260,17 +337,23 @@ export function parseResume(raw: string): ParsedResume {
     if (isBullet(l)) continue;
     if (SCHOOL_RE.test(l) && !DEGREE_RE.test(l.split(SCHOOL_RE)[0] ?? '')) {
       const { rest, dates } = takeDates(l);
-      const [school] = splitLocation(rest);
-      education.push({ school, degree: null, gpa: null, gradYear: null, expected: false, dates });
+      const [school, location] = splitLocation(rest);
+      education.push({ school, degree: null, gpa: null, gradYear: null, expected: false, dates, location, details: [] });
     } else if (education.length) {
       const e = education[education.length - 1];
+      let used = false;
       if (!e.degree && DEGREE_RE.test(l)) {
         const { rest, dates } = takeDates(l.replace(GPA_RE, ' ').replace(/;\s*$/, ''));
         e.degree = clean(rest.replace(/[;,]\s*$/, ''));
         e.dates ??= dates;
+        used = true;
       }
       const g = l.match(GPA_RE);
       if (g && !e.gpa) e.gpa = `${g[2]}${g[3] ? g[3].replace(/\s/g, '') : ''}`;
+      // Anything else under the entry ("Relevant Courses: …") is kept as written. A line that is only a GPA or
+      // a graduation date isn't: those are already shown.
+      const leftover = clean(takeDates(l.replace(GPA_RE, ' ')).rest.replace(/^(expected|batch(?: of)?|class of|graduating(?: in)?)\s*:?$/i, ''));
+      if (!used && leftover.length > 2) (e.details ??= []).push(clean(l));
     } else if (DEGREE_RE.test(l)) {
       // Degree line before the school line.
       const { rest, dates } = takeDates(l);
@@ -310,8 +393,10 @@ export function parseResume(raw: string): ParsedResume {
     const p = projects.at(-1);
     if (p && p.bullets.length) {
       // Wrapped bullet line vs. a new project title: titles start uppercase and the bullet before ended a sentence.
+      // Most Indian resumes don't end bullets with a full stop, so a "Name | Stack" or dated line is always a new title.
       const prev = p.bullets[p.bullets.length - 1];
-      if (/^[a-z(]/.test(l) || !/[.!?)]$/.test(prev)) {
+      const titleLike = /\s[|–—]\s|\s-\s/.test(l) || hasDates(l) || /github\.com|gitlab\.com/i.test(l);
+      if (!titleLike && (/^[a-z(]/.test(l) || !/[.!?)]$/.test(prev))) {
         p.bullets[p.bullets.length - 1] = clean(`${prev} ${l}`);
         continue;
       }
@@ -320,10 +405,18 @@ export function parseResume(raw: string): ParsedResume {
     const known = items.filter((i) => canonicalSkill(i.replace(/\s+\d[\d.]*$/, '')) || canonicalSkill(i));
     if (p && !p.bullets.length && !p.stack.length && items.length >= 2 && known.length >= Math.ceil(items.length / 3)) {
       p.stack = items;
+      p.stackText = clean(l);
       continue;
     }
-    const nameText = clean(takeDates(l).rest.split(/\s+\|\s+/)[0]);
-    projects.push({ name: nameText, stack: [], bullets: [] });
+    // "CampusCart – Marketplace | React, Node.js, PostgreSQL": the name, then its stack after the bar.
+    const titleText = takeDates(l).rest;
+    // "| GitHub ISF Dubai 2025 Finalist": the label is a link we can't carry over; the words after it are kept.
+    const note = clean(titleText.match(LINK_LABEL_RE)?.[2] ?? '') || null;
+    const [head, ...tail] = dropLinkLabels(titleText).split(/\s+\|\s+/);
+    const tailItems = splitList(tail.join(', '));
+    const tailKnown = tailItems.filter((i) => canonicalSkill(i));
+    const stack = tailItems.length && tailKnown.length >= Math.ceil(tailItems.length / 3) ? tailItems : [];
+    projects.push({ name: clean(head), stack, stackText: stack.length ? clean(tail.join(' | ')) : null, note, bullets: [] });
   }
 
   // 7. Skills: the skills section first, then project stacks, then well-known skills mentioned anywhere.
@@ -333,7 +426,7 @@ export function parseResume(raw: string): ParsedResume {
     const m = body.match(/^([^:]{2,40}):\s*(.+)$/);
     const items = splitList(m ? m[2] : body).flatMap(expandItem);
     if (!items.length) continue;
-    skillGroups.push({ label: m ? clean(m[1]) : null, items });
+    skillGroups.push({ label: m ? clean(m[1]) : null, items, text: clean(m ? m[2] : body) });
   }
   const skillSet = new Map<string, string>();
   const add = (s: string) => {
@@ -344,6 +437,15 @@ export function parseResume(raw: string): ParsedResume {
   projects.forEach((p) => p.stack.flatMap(expandItem).forEach((s) => canonicalSkill(s) && add(canonicalSkill(s)!)));
   findSkills(text).forEach(add);
   const skills = [...skillSet.values()];
+
+  // 8. Sections we don't structure, kept word for word so the tailored copy loses nothing.
+  const extras: ExtraSection[] = [];
+  for (const sec of order) {
+    if (!['summary', 'certifications', 'leadership', 'coursework', 'publications', 'other'].includes(sec)) continue;
+    const ls = sections[sec] ?? [];
+    const items = sec === 'summary' ? [clean(ls.join(' '))] : listItems(ls);
+    if (items.length && items[0]) extras.push({ section: sec, title: headings[sec], items });
+  }
   if (!skills.length) warnings.push('No skills found. Add them below so we can match you to roles.');
 
   return {
@@ -360,6 +462,8 @@ export function parseResume(raw: string): ParsedResume {
     skills,
     skillGroups,
     sections: order,
+    headings,
+    extras,
     warnings,
   };
 }
@@ -378,13 +482,18 @@ function parseEntries(lines: string[]): Experience[] {
     if (!isBullet(l) && hasDates(l)) {
       flush();
       const { rest, dates } = takeDates(l);
-      const [headText, location] = splitLocation(dropLinkLabels(rest));
+      const duration = l.match(DURATION_RE)?.[0] ?? null;
+      const [headText, headLoc] = splitLocation(dropLinkLabels(rest));
+      let location = headLoc;
       let company = headText;
       let title: string | null = null;
+      // "Bengaluru, Karnataka" on its own line under the heading is where, not who.
+      if (lines[i + 1] && isLocationLine(lines[i + 1])) location ??= clean(lines[++i]);
       const next = lines[i + 1];
-      if (next && !isBullet(next) && !hasDates(next) && next.length < 90) {
+      if (next && !isBullet(next) && !hasDates(next) && next.length < 90 && !isLocationLine(next)) {
         i++;
-        const [nextText] = splitLocation(next);
+        const [nextText, nextLoc] = splitLocation(next);
+        location ??= nextLoc;
         if (TITLE_RE.test(headText) && !TITLE_RE.test(nextText)) {
           title = headText;
           company = nextText;
@@ -402,7 +511,7 @@ function parseEntries(lines: string[]): Experience[] {
           }
         }
       }
-      out.push({ company: clean(company), title: title && clean(title), location, dates, bullets: [] });
+      out.push({ company: clean(company), title: title && clean(title), location, dates, duration, bullets: [] });
     } else {
       buf.push(l);
     }
