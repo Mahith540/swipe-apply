@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { answerSheet } from './answers.ts';
-import { matchOption, parseGreenhouseUrl, planFill, questionKey, stillNeeded, type GhJob } from './greenhouse.ts';
+import { formUrl, matchOption, parseGreenhouseUrl, planFill, questionKey, stillNeeded, type GhJob } from './greenhouse.ts';
 import { buildFillScript } from './greenhouseFill.ts';
 import { parseResume } from './parseResume.ts';
 
@@ -53,6 +53,7 @@ const plan = (bank: Record<string, string> = {}, location = 'Bengaluru, India') 
 const item = (items: ReturnType<typeof plan>, name: string) => items.find((i) => i.name === name)!;
 
 test('urls: hosted boards and company pages with gh_jid', () => {
+  assert.equal(formUrl('stripe', '8138044'), 'https://job-boards.greenhouse.io/embed/job_app?for=stripe&token=8138044');
   assert.deepEqual(parseGreenhouseUrl('https://job-boards.greenhouse.io/hackerrank/jobs/8394096'), { board: 'hackerrank', id: '8394096' });
   assert.deepEqual(parseGreenhouseUrl('https://boards.greenhouse.io/groww/jobs/123?gh_src=x'), { board: 'groww', id: '123' });
   assert.deepEqual(parseGreenhouseUrl('https://www.rubrik.com/company/careers/job.8345283?gh_jid=8345283', 'rubrik'), { board: 'rubrik', id: '8345283' });

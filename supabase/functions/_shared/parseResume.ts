@@ -113,10 +113,42 @@ const isBullet = (l: string) => BULLET_RE.test(l);
 const stripBullet = (l: string) => clean(l.replace(BULLET_RE, ''));
 const years = (s: string) => [...s.matchAll(/\b(19|20)\d{2}\b/g)].map((m) => Number(m[0]));
 
+// What can end a location: a two-letter code (MA, UP), an Indian state or UT, a country, or "Remote".
+// Anything else after a comma ("Intern, Swiggy", "Technology, Hyderabad") is part of the name, not a place.
+const PLACE_TAIL = new RegExp(
+  '^(?:remote|hybrid|' +
+    [
+      'andhra pradesh', 'arunachal pradesh', 'assam', 'bihar', 'chhattisgarh', 'goa', 'gujarat', 'haryana', 'himachal pradesh',
+      'jharkhand', 'karnataka', 'kerala', 'madhya pradesh', 'maharashtra', 'manipur', 'meghalaya', 'mizoram', 'nagaland',
+      'odisha', 'orissa', 'punjab', 'rajasthan', 'sikkim', 'tamil nadu', 'telangana', 'tripura', 'uttar pradesh',
+      'uttarakhand', 'west bengal', 'delhi', 'new delhi', 'ncr', 'delhi ncr', 'jammu and kashmir', 'jammu & kashmir',
+      'ladakh', 'puducherry', 'pondicherry', 'chandigarh',
+      'india', 'usa', 'united states', 'united states of america', 'uk', 'united kingdom', 'canada', 'germany', 'singapore',
+      'uae', 'united arab emirates', 'australia', 'netherlands', 'ireland', 'france', 'japan',
+    ].join('|') +
+    ')(?:,\\s*(?:india|usa|us|uk))?$',
+  'i',
+);
+const isPlaceTail = (s: string) => {
+  const t = s.trim().replace(/\.$/, '');
+  return /^[A-Z]{2}$/.test(t) || PLACE_TAIL.test(t);
+};
+
+/** "Bengaluru, Karnataka" or "Boston, MA" or "Remote" on a line of its own. */
+function isLocationLine(s: string): boolean {
+  const t = clean(s);
+  if (/^(remote|hybrid)$/i.test(t)) return true;
+  const m = t.match(/^((?:[A-Z][\w.'-]*\s+)?[A-Z][\w.'-]*),\s*(.+)$/);
+  if (!m || t.length >= 45 || TITLE_RE.test(m[1]) || SCHOOL_RE.test(m[1]) || !isPlaceTail(m[2])) return false;
+  // A two-word city only with a city prefix ("New York", "Navi Mumbai"); "Wayfair Boston, MA" is a company and its city.
+  const words = m[1].split(/\s+/);
+  return words.length === 1 || CITY_PREFIX.has(words[0].toLowerCase());
+}
+
 /** Splits "Acme Corp Boston, MA" into ["Acme Corp", "Boston, MA"]. */
 function splitLocation(s: string): [string, string | null] {
-  const m = s.match(/^(.*?)\s+((?:[A-Z][\w.'-]*\s+)?[A-Z][\w.'-]*,\s*[A-Z][A-Za-z.]+(?:\s+[A-Z][A-Za-z.]+)?)\s*$/);
-  if (!m) return [clean(s), null];
+  const m = s.match(/^(.*?)\s+((?:[A-Z][\w.'-]*\s+)?[A-Z][\w.'-]*,\s*([A-Z][A-Za-z.]+(?:\s+[A-Z][A-Za-z.]+)?))\s*$/);
+  if (!m || !isPlaceTail(m[3])) return [clean(s), null];
   let [, head, loc] = m;
   const words = loc.split(/\s+/);
   // Only allow a two-word city when the first word is a typical city prefix ("New York, NY").
@@ -124,6 +156,8 @@ function splitLocation(s: string): [string, string | null] {
     head = `${head} ${words[0]}`;
     loc = words.slice(1).join(' ');
   }
+  const city = loc.split(',')[0];
+  if (TITLE_RE.test(city) || SCHOOL_RE.test(city)) return [clean(s), null];
   return [clean(head), clean(loc)];
 }
 
@@ -251,6 +285,13 @@ export function parseResume(raw: string): ParsedResume {
       }
     }
   }
+  // Otherwise a "Hyderabad, Telangana" piece of the contact line.
+  if (!location) {
+    for (const l of header) {
+      const piece = l.split(/\s*[|·•]\s*/).find((x) => isLocationLine(x) && !/^(remote|hybrid)$/i.test(x.trim()));
+      if (piece) { location = clean(piece); break; }
+    }
+  }
   if (!name) warnings.push('Could not find your name at the top.');
   if (!email) warnings.push('No email address found.');
 
@@ -310,8 +351,10 @@ export function parseResume(raw: string): ParsedResume {
     const p = projects.at(-1);
     if (p && p.bullets.length) {
       // Wrapped bullet line vs. a new project title: titles start uppercase and the bullet before ended a sentence.
+      // Most Indian resumes don't end bullets with a full stop, so a "Name | Stack" or dated line is always a new title.
       const prev = p.bullets[p.bullets.length - 1];
-      if (/^[a-z(]/.test(l) || !/[.!?)]$/.test(prev)) {
+      const titleLike = /\s[|–—]\s|\s-\s/.test(l) || hasDates(l) || /github\.com|gitlab\.com/i.test(l);
+      if (!titleLike && (/^[a-z(]/.test(l) || !/[.!?)]$/.test(prev))) {
         p.bullets[p.bullets.length - 1] = clean(`${prev} ${l}`);
         continue;
       }
@@ -322,8 +365,12 @@ export function parseResume(raw: string): ParsedResume {
       p.stack = items;
       continue;
     }
-    const nameText = clean(takeDates(l).rest.split(/\s+\|\s+/)[0]);
-    projects.push({ name: nameText, stack: [], bullets: [] });
+    // "CampusCart – Marketplace | React, Node.js, PostgreSQL": the name, then its stack after the bar.
+    const [head, ...tail] = dropLinkLabels(takeDates(l).rest).split(/\s+\|\s+/);
+    const tailItems = splitList(tail.join(', '));
+    const tailKnown = tailItems.filter((i) => canonicalSkill(i));
+    const stack = tailItems.length && tailKnown.length >= Math.ceil(tailItems.length / 3) ? tailItems : [];
+    projects.push({ name: clean(head), stack, bullets: [] });
   }
 
   // 7. Skills: the skills section first, then project stacks, then well-known skills mentioned anywhere.
@@ -378,13 +425,17 @@ function parseEntries(lines: string[]): Experience[] {
     if (!isBullet(l) && hasDates(l)) {
       flush();
       const { rest, dates } = takeDates(l);
-      const [headText, location] = splitLocation(dropLinkLabels(rest));
+      const [headText, headLoc] = splitLocation(dropLinkLabels(rest));
+      let location = headLoc;
       let company = headText;
       let title: string | null = null;
+      // "Bengaluru, Karnataka" on its own line under the heading is where, not who.
+      if (lines[i + 1] && isLocationLine(lines[i + 1])) location ??= clean(lines[++i]);
       const next = lines[i + 1];
-      if (next && !isBullet(next) && !hasDates(next) && next.length < 90) {
+      if (next && !isBullet(next) && !hasDates(next) && next.length < 90 && !isLocationLine(next)) {
         i++;
-        const [nextText] = splitLocation(next);
+        const [nextText, nextLoc] = splitLocation(next);
+        location ??= nextLoc;
         if (TITLE_RE.test(headText) && !TITLE_RE.test(nextText)) {
           title = headText;
           company = nextText;

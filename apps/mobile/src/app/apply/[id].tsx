@@ -176,7 +176,7 @@ export default function GuidedApply() {
     try {
       const name = (tailored?.resume.name ?? 'Resume').replace(/[^\p{L}\p{N}]+/gu, '_');
       const file = tailored
-        ? { base64: await resumePdfBase64(resumeHtml(tailored.resume, tailored.matched)), name: `${name}_${job.company_name.replace(/[^\p{L}\p{N}]+/gu, '_')}.pdf`, type: 'application/pdf' }
+        ? { base64: await resumePdfBase64(resumeHtml(tailored.resume, tailored.matched, { printerMargins: Platform.OS === 'ios' })), name: `${name}_${job.company_name.replace(/[^\p{L}\p{N}]+/gu, '_')}.pdf`, type: 'application/pdf' }
         : null;
       if (app.status !== 'needs_user') {
         reportApplication(app.id, 'needs_user')
@@ -206,7 +206,7 @@ export default function GuidedApply() {
     setBusy('pdf');
     setError(null);
     try {
-      await saveResumePdf(resumeHtml(tailored.resume, tailored.matched), `${tailored.resume.name ?? 'Resume'} – ${job.company_name}`);
+      await saveResumePdf(resumeHtml(tailored.resume, tailored.matched, { printerMargins: Platform.OS === 'ios' }), `${tailored.resume.name ?? 'Resume'} – ${job.company_name}`);
     } catch (e) {
       setError((e as Error).message);
     } finally {

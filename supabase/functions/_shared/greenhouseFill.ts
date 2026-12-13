@@ -43,6 +43,9 @@ const PAGE_SCRIPT = String.raw`
   // Greenhouse selects are react-select comboboxes. Their menus only open on real focus, which an embedded
   // browser doesn't always have, so pick through the component itself: the same selectOption call a tap on
   // an option makes. Falls back to opening the menu and tapping the option.
+  var hydrated = function (el) {
+    return Object.keys(el).some(function (k) { return k.indexOf('__reactProps') === 0 || k.indexOf('__reactFiber') === 0; });
+  };
   var norm = function (s) { return String(s || '').replace(/\s+/g, ' ').trim().toLowerCase(); };
   var selectOf = function (el) {
     var fk = Object.keys(el).find(function (k) { return k.indexOf('__reactFiber') === 0; });
@@ -91,6 +94,15 @@ const PAGE_SCRIPT = String.raw`
     el.blur();
     return true;
   };
+  // Some multi-selects are a fieldset of checkboxes: tick the one whose label matches.
+  var tick = function (el, text) {
+    var boxes = Array.prototype.slice.call(el.querySelectorAll('input[type="checkbox"]'));
+    var lab = function (b) { var l = document.querySelector('label[for="' + CSS.escape(b.id) + '"]'); return l ? l.textContent : ''; };
+    var b = best(boxes, text, lab);
+    if (!b) return false;
+    if (!b.checked) b.click();
+    return b.checked;
+  };
   var attach = function (el) {
     var bin = atob(file.base64), bytes = new Uint8Array(bin.length);
     for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -102,12 +114,47 @@ const PAGE_SCRIPT = String.raw`
     return true;
   };
 
+  // Greenhouse uploads a file the moment it is picked, through upload fields it fetches after the page loads;
+  // a file picked before then fails. So wait for that request, attach, and check the upload took: the file's
+  // name shown with no error. On an error, remove the file and pick it once more.
+  var fieldsReady = async function () {
+    for (var w = 0; w < 60; w++) {
+      var done = performance.getEntriesByType('resource').some(function (e) { return e.name.indexOf('presigned_fields') >= 0 && e.responseEnd > 0; });
+      if (done) { await sleep(300); return; }
+      await sleep(250);
+    }
+  };
+  var uploadBox = function (name) { return document.querySelector('[aria-labelledby="upload-label-' + name + '"]'); };
+  var uploaded = function (name) {
+    var g = uploadBox(name);
+    return !!g && !!g.querySelector('.file-upload__filename') && !g.querySelector('.upload-label--error, [role="progressbar"]');
+  };
+  var upload = async function (name) {
+    await fieldsReady();
+    for (var tries = 0; tries < 2; tries++) {
+      var g = uploadBox(name), rm = g && g.querySelector('button[aria-label="Remove file"]');
+      if (!byId(name) && rm) { rm.click(); for (var r = 0; r < 20 && !byId(name); r++) await sleep(100); }
+      if (!byId(name)) return false;
+      attach(byId(name));
+      for (var w = 0; w < 60; w++) {
+        await sleep(250);
+        if (uploaded(name)) { await sleep(400); if (uploaded(name)) return true; }
+        g = uploadBox(name);
+        if (g && g.querySelector('.upload-label--error')) break;
+      }
+    }
+    return false;
+  };
+
   var run = async function () {
-    // Wait for the form to render and hydrate.
-    for (var t = 0; t < 100 && !byId('first_name') && !confirmed(); t++) await sleep(150);
+    // Wait for the form to render AND hydrate. The page is server-rendered, so the fields exist before React
+    // takes them over; anything typed before then is wiped, and uploads and selects have no listeners yet.
+    var ready = function () { var f = byId('first_name'); return !!f && hydrated(f) && (!byId('resume') || hydrated(byId('resume'))); };
+    for (var t = 0; t < 300 && !ready() && !confirmed(); t++) await sleep(150); // up to 45 s on a slow phone
     if (confirmed()) return; // landed on the thank-you page: nothing to fill
     if (!byId('first_name')) return post({ type: 'error', message: 'The application form did not load.' });
-    await sleep(400);
+    if (!ready()) return post({ type: 'error', message: 'The application form did not finish loading.' });
+    await sleep(500);
     var filled = [], missed = [];
     for (var i = 0; i < items.length; i++) {
       var it = items[i];
@@ -116,7 +163,8 @@ const PAGE_SCRIPT = String.raw`
       if (!el) { missed.push(it.name); continue; }
       var ok = false;
       try {
-        if (it.kind === 'file') ok = !!file && attach(el);
+        if (it.kind === 'file') ok = !!file && await upload(it.name);
+        else if (el.querySelector && el.querySelector('input[type="checkbox"]')) ok = tick(el, it.value);
         else if (it.kind === 'select' || it.kind === 'multiselect') ok = await pick(el, it.value);
         else if (it.kind === 'location') {
           var city = it.value.split(',')[0].trim();
@@ -129,6 +177,17 @@ const PAGE_SCRIPT = String.raw`
       } catch (e) { ok = false; }
       (ok ? filled : missed).push(it.name);
       await sleep(60);
+    }
+    // A late re-render can still reset typed values: check them once and type again where they were lost.
+    await sleep(700);
+    for (var j = 0; j < items.length; j++) {
+      var tx = items[j];
+      if (tx.kind !== 'text' && tx.kind !== 'textarea') continue;
+      if (filled.indexOf(tx.name) < 0 || tx.value == null) continue;
+      var te = byId(tx.name);
+      if (!te) continue;
+      var want = tx.name === 'phone' && byId('country') ? tx.value.replace(/^\+91[\s-]?/, '').replace(/[\s-]/g, '') : tx.value;
+      if (te.value !== want) { setValue(te, want); te.blur(); }
     }
     // Bring the student to the form: the first field left for them, else the top of the form.
     var focusEl = (missed[0] && byId(missed[0] === 'location' ? 'candidate-location' : missed[0])) || byId('first_name');

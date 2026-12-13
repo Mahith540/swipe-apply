@@ -88,7 +88,7 @@ backfill them. If the function is unreachable, the app falls back to `get_feed()
 
 ```bash
 npx supabase functions deploy feed
-node --test supabase/functions/_shared/*.test.ts services/ingester/test/*.test.ts   # 55 tests
+node --test supabase/functions/_shared/*.test.ts services/ingester/test/*.test.ts   # 64 tests
 ```
 
 ## Guided apply
@@ -126,9 +126,12 @@ fills the real form on the student's phone and the student taps Greenhouse's own
    voluntary questions (gender, pronouns, EEO).
 2. Step 2 of the apply screen becomes the list of *their* questions with what goes in each. Required answers we
    don't know get an input right there, saved under the question (`q:…`) so the same question elsewhere fills itself.
-3. **Open the form, filled in** (iOS/Android) opens `job-boards.greenhouse.io/{board}/jobs/{id}` in a
-   `react-native-webview` sheet and injects `_shared/greenhouseFill.ts`. It types the answers, picks dropdown
-   options (react-select), sets the +91 country code and the location, and attaches the tailored resume PDF.
+3. **Open the form, filled in** (iOS/Android) opens Greenhouse's form-only page
+   (`job-boards.greenhouse.io/embed/job_app?for={board}&token={id}`; the plain job page redirects to the company's
+   own careers site for many boards) in a `react-native-webview` sheet and injects `_shared/greenhouseFill.ts`.
+   It waits for the form to hydrate, types the answers, picks dropdown options (react-select) and checkbox
+   options, sets the +91 country code and the location, and attaches the tailored resume PDF (waiting for
+   Greenhouse's upload fields, then checking the file shows as attached).
    It reports what it filled and never touches Submit. When the thank-you page appears the app logs the
    application as sent. On web, where a page can't fill another site, the normal guided flow is used.
 

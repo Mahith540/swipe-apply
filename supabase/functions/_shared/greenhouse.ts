@@ -60,8 +60,13 @@ export function parseGreenhouseUrl(url: string, boardToken?: string | null): { b
 
 export const questionsUrl = (board: string, id: string) =>
   `https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(board)}/jobs/${encodeURIComponent(id)}?questions=true`;
-/** The Greenhouse-hosted form (works even when the company's own careers page embeds it). */
-export const formUrl = (board: string, id: string) => `https://job-boards.greenhouse.io/${encodeURIComponent(board)}/jobs/${encodeURIComponent(id)}`;
+/**
+ * Greenhouse's embeddable application form: just the form, always on greenhouse.io. The hosted job page
+ * (job-boards.greenhouse.io/{board}/jobs/{id}) redirects to the company's own careers site for about half
+ * of boards (Stripe, Airbnb, Okta…), where the form sits in a cross-site frame we can't fill.
+ */
+export const formUrl = (board: string, id: string) =>
+  `https://job-boards.greenhouse.io/embed/job_app?for=${encodeURIComponent(board)}&token=${encodeURIComponent(id)}`;
 
 /** answers_bank key for a custom question, so the same question at another company reuses the answer. */
 export const questionKey = (label: string) =>

@@ -150,3 +150,70 @@ BE (Hons) Electronics and Instrumentation
 Batch of 2027`);
   assert.equal(r.gradYear, 2027);
 });
+
+// An Indian student's layout: pipes in the contact line, "City, State" under a job, "Title, Company" headings,
+// "Name | stack" project lines, and bullets that don't end in a full stop.
+const IN_RESUME = `PRIYA SHARMA
+priya.sharma@example.com | +91 98765 43210 | Hyderabad, Telangana | linkedin.com/in/priya-sharma-dev | github.com/priyasharma-dev
+
+EDUCATION
+Indian Institute of Information Technology, Hyderabad    2021 - 2025
+B.Tech in Computer Science and Engineering, CGPA 8.7/10
+Narayana Junior College, Hyderabad    2019 - 2021
+Class XII (TSBIE), 96.4%
+
+TECHNICAL SKILLS
+Languages: Python, Java, C++, JavaScript, TypeScript, SQL
+Frameworks: React, Node.js, Express, Django, Flask, TailwindCSS
+Tools: Git, Docker, AWS, PostgreSQL, MongoDB, Redis, Linux
+
+EXPERIENCE
+Software Engineering Intern, Swiggy    May 2024 - Jul 2024
+Bengaluru, Karnataka
+• Built a Node.js and Redis caching layer for the restaurant menu service that cut p95 latency by 38% across 12 cities
+• Wrote integration tests in Jest for 14 API endpoints, raising coverage from 52% to 81%
+• Migrated three cron jobs from a legacy Python 2 codebase to Python 3 with Docker and AWS ECS
+
+Research Intern, IIIT Hyderabad Data Lab    Dec 2023 - Apr 2024
+• Fine-tuned transformer models in PyTorch for Telugu news classification, reaching 91% F1 on a 40k-article dataset
+
+PROJECTS
+CampusCart - Peer-to-peer marketplace | React, TypeScript, Node.js, Express, PostgreSQL, Docker, AWS EC2, Redis
+• Built a marketplace used by 1,200+ students to buy and sell textbooks, with JWT auth and Razorpay test payments
+• Designed a PostgreSQL schema with full-text search and deployed it on AWS EC2 behind Nginx
+ExpenseSplit | Flutter, Firebase
+• Bill-splitting app with UPI deep links, 500+ downloads on Play Store
+`;
+
+test('Indian layout: location from the contact line', () => {
+  const r = parseResume(IN_RESUME);
+  assert.equal(r.name, 'Priya Sharma');
+  assert.equal(r.location, 'Hyderabad, Telangana');
+});
+
+test('Indian layout: school names are not cut at the city', () => {
+  const r = parseResume(IN_RESUME);
+  assert.deepEqual(r.education.map((e) => e.school), [
+    'Indian Institute of Information Technology, Hyderabad',
+    'Narayana Junior College, Hyderabad',
+  ]);
+  assert.equal(r.education[0].gpa, '8.7/10');
+});
+
+test('Indian layout: "Title, Company" with the city on the next line', () => {
+  const [swiggy, lab] = parseResume(IN_RESUME).experience;
+  assert.equal(swiggy.title, 'Software Engineering Intern');
+  assert.equal(swiggy.company, 'Swiggy');
+  assert.equal(swiggy.location, 'Bengaluru, Karnataka');
+  assert.equal(swiggy.bullets.length, 3);
+  assert.equal(lab.title, 'Research Intern');
+  assert.equal(lab.company, 'IIIT Hyderabad Data Lab');
+});
+
+test('Indian layout: "Name | stack" projects, and a new title after an unpunctuated bullet', () => {
+  const ps = parseResume(IN_RESUME).projects;
+  assert.deepEqual(ps.map((p) => p.name), ['CampusCart - Peer-to-peer marketplace', 'ExpenseSplit']);
+  assert.ok(ps[0].stack.includes('PostgreSQL'));
+  assert.deepEqual(ps[1].stack, ['Flutter', 'Firebase']);
+  assert.equal(ps[0].bullets.length, 2);
+});

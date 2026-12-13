@@ -110,12 +110,11 @@ export default function Deck() {
     }
   }, [pile.length, state]);
 
+  // Colors are worked out here, not inside the worklet: a worklet runs on the UI thread and can't call
+  // plain JS helpers like alpha() (on iOS/Android that is a native crash; web forgives it).
+  const tintColors = [alpha(ink.pink.bg, p.dark ? 0.16 : 0.2), alpha(p.paper, 0), alpha(ink.green.bg, p.dark ? 0.16 : 0.2)];
   const tint = useAnimatedStyle(() => ({
-    backgroundColor: interpolateColor(
-      dragX.value,
-      [-width * 0.35, 0, width * 0.35],
-      [alpha(ink.pink.bg, p.dark ? 0.16 : 0.2), alpha(p.paper, 0), alpha(ink.green.bg, p.dark ? 0.16 : 0.2)],
-    ),
+    backgroundColor: interpolateColor(dragX.value, [-width * 0.35, 0, width * 0.35], tintColors),
   }));
 
   const [first, ...rest] = pile;
