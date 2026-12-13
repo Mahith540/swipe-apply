@@ -13,16 +13,17 @@ export {
 } from '../../../../supabase/functions/_shared/answers.ts';
 export { tailorResume, type Tailored } from '../../../../supabase/functions/_shared/tailor.ts';
 export {
-  formUrl,
-  parseGreenhouseUrl,
-  planFill,
-  questionsUrl,
+  planAnswers,
   SOURCE_LABEL,
   stillNeeded,
   type FillItem,
-  type GhJob,
-} from '../../../../supabase/functions/_shared/greenhouse.ts';
-export { buildFillScript, type FillMessage } from '../../../../supabase/functions/_shared/greenhouseFill.ts';
+  type FormQuestion,
+  type FormTarget,
+} from '../../../../supabase/functions/_shared/applyForm.ts';
+export { canFill, fetchFormQuestions, formPageUrl, parseFormUrl } from '../../../../supabase/functions/_shared/forms.ts';
+export { buildFormFillScript } from '../../../../supabase/functions/_shared/formFill.ts';
+export { type FillMessage } from '../../../../supabase/functions/_shared/greenhouseFill.ts';
+export { isDraftable } from '../../../../supabase/functions/_shared/draft.ts';
 export { PAGE_MARGINS, resumeHtml } from '../../../../supabase/functions/_shared/resumeHtml.ts';
 import { PAGE_MARGINS } from '../../../../supabase/functions/_shared/resumeHtml.ts';
 

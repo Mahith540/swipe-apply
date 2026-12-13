@@ -11,15 +11,16 @@ import { alpha, Motif } from '../../design/Motif';
 import { Stamp } from '../../design/Stamp';
 import { font, hash, ink, inkFor, motifFor, ticketNo, usePaper } from '../../design/tokens';
 import { Body, Display, Mono, MonoBold, Serif } from '../../design/type';
-import { fetchAnswers, fetchApplication, fetchGreenhouseQuestions, fetchProfile, greenhouseTarget, reportApplication, saveAnswers } from '../../lib/api';
+import { draftAnswer, fetchAnswers, fetchApplication, fetchFormQuestions, fetchProfile, formTarget, reportApplication, saveAnswers } from '../../lib/api';
 import { bus } from '../../lib/bus';
 import {
   answerSheet,
   BANK_KEYS,
-  buildFillScript,
-  formUrl,
+  buildFormFillScript,
+  formPageUrl,
+  isDraftable,
   missingCount,
-  planFill,
+  planAnswers,
   resumeHtml,
   resumePdfBase64,
   saveResumePdf,
@@ -28,7 +29,8 @@ import {
   tailorResume,
   type Answer,
   type FillItem,
-  type GhJob,
+  type FormQuestion,
+  type FormTarget,
 } from '../../lib/guided';
 import { success, tick } from '../../lib/haptics';
 import { fetchResume, type Resume } from '../../lib/resume';
@@ -41,14 +43,16 @@ const GROUPS: { key: Answer['group']; label: string }[] = [
   { key: 'work', label: 'work & eligibility' },
   { key: 'note', label: 'short answer' },
 ];
+/** A draft being written. */
+const BUSY = '\u0000busy';
 const SENT: AppStatus[] = ['applied', 'viewed', 'interview', 'offer', 'rejected'];
 /** The in-app, pre-filled form needs a native WebView. */
 const CAN_FILL = Platform.OS !== 'web';
 
-interface Greenhouse {
-  board: string;
-  id: string;
-  job: GhJob;
+/** The job's real application form (Greenhouse, Lever or Ashby) and its questions. */
+interface JobForm {
+  target: FormTarget;
+  questions: FormQuestion[];
 }
 
 /**
@@ -67,8 +71,11 @@ export default function GuidedApply() {
   const [opened, setOpened] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [gh, setGh] = useState<Greenhouse | null>(null);
+  const [jobForm, setJobForm] = useState<JobForm | null>(null);
+  const [formChecked, setFormChecked] = useState(false);
   const [form, setForm] = useState<{ url: string; script: string } | null>(null);
+  /** Claude's drafts for the form's open questions, by question key: text, or 'busy' while it writes. */
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
 
   useEffect(() => {
     let alive = true;
@@ -91,19 +98,20 @@ export default function GuidedApply() {
     };
   }, [id]);
 
-  // Greenhouse: read this form's own questions so we can answer them and fill the real page.
-  const ghJobRef = app?.job.ats === 'greenhouse' ? app.job : null;
+  // Greenhouse, Lever, Ashby: read this form's own questions so we can answer them and fill the real page.
+  const jobRef = app?.job ?? null;
   useEffect(() => {
-    if (!ghJobRef) return;
+    if (!jobRef) return;
     let alive = true;
-    greenhouseTarget(ghJobRef)
-      .then(async (t) => (t ? { ...t, job: await fetchGreenhouseQuestions(t.board, t.id) } : null))
-      .then((g) => alive && setGh(g))
-      .catch(() => {}); // no questions: the generic answer sheet still works
+    formTarget(jobRef)
+      .then(async (target) => (target ? { target, questions: await fetchFormQuestions(target) } : null))
+      .then((f) => alive && setJobForm(f))
+      .catch(() => {}) // no questions: the generic answer sheet still works
+      .finally(() => alive && setFormChecked(true));
     return () => {
       alive = false;
     };
-  }, [ghJobRef]);
+  }, [jobRef]);
 
   const parsed = resume?.status === 'confirmed' || resume?.status === 'parsed' ? resume.parsed : null;
   const tailored = useMemo(() => (app && parsed ? tailorResume(parsed, app.job) : null), [app, parsed]);
@@ -116,13 +124,67 @@ export default function GuidedApply() {
         : [],
     [app, profile, parsed, bank, tailored],
   );
+  const basePlan = useMemo(
+    () =>
+      jobForm && app && sheet.length
+        ? planAnswers({ questions: jobForm.questions, jobLocation: app.job.location, sheet, bank, workCountries: profile?.work_countries ?? [] })
+        : null,
+    [jobForm, app, sheet, bank, profile],
+  );
+
+  // Open questions ("Why Atlan?", "Tell us about a project…") the student hasn't answered themselves: Claude
+  // drafts each one from their resume and this job post. Their own saved answer always wins over a draft.
+  const toDraft = useMemo(
+    () => (basePlan ?? []).filter((i) => isDraftable(i) && i.saveKey && !bank[i.saveKey]),
+    [basePlan, bank],
+  );
+  const jobId = app?.job.id;
+  useEffect(() => {
+    if (!jobId || !parsed) return;
+    const todo = toDraft.filter((i) => drafts[i.saveKey!] == null);
+    if (!todo.length) return;
+    setDrafts((d) => ({ ...d, ...Object.fromEntries(todo.map((i) => [i.saveKey!, BUSY])) }));
+    for (const i of todo) {
+      draftAnswer(jobId, i.label)
+        .then((text) => setDrafts((d) => ({ ...d, [i.saveKey!]: text ?? '' })))
+        .catch(() => setDrafts((d) => ({ ...d, [i.saveKey!]: '' }))); // no draft: the student writes it
+    }
+  }, [jobId, parsed, toDraft]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // No form we can read (Kula, SmartRecruiters…): Claude drafts the general "why this company" note instead.
+  const hasNote = sheet.some((a) => a.key === 'note');
+  useEffect(() => {
+    if (!formChecked || jobForm || !jobId || !parsed || !hasNote || note != null || !app) return;
+    let alive = true;
+    draftAnswer(jobId, `Why do you want to work at ${app.job.company_name} as a ${app.job.title}?`)
+      .then((text) => alive && text && setNote(text))
+      .catch(() => {}); // keep the template note
+    return () => {
+      alive = false;
+    };
+  }, [formChecked, jobForm, jobId, parsed, hasNote]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const redraft = (item: FillItem) => {
+    if (!jobId || !item.saveKey) return;
+    const key = item.saveKey;
+    setDrafts((d) => ({ ...d, [key]: BUSY }));
+    draftAnswer(jobId, item.label, true)
+      .then((text) => setDrafts((d) => ({ ...d, [key]: text ?? '' })))
+      .catch((e) => {
+        setError((e as Error).message);
+        setDrafts((d) => ({ ...d, [key]: '' }));
+      });
+  };
+
   const plan = useMemo(
     () =>
-      gh && app && sheet.length
-        ? planFill({ job: gh.job, jobLocation: app.job.location, sheet, bank, workCountries: profile?.work_countries ?? [] })
-        : null,
-    [gh, app, sheet, bank, profile],
+      basePlan?.map((i) => {
+        const d = i.saveKey && !bank[i.saveKey] && isDraftable(i) ? drafts[i.saveKey] : undefined;
+        return d && d !== BUSY ? { ...i, value: d, source: 'written' as const } : i;
+      }) ?? null,
+    [basePlan, drafts, bank],
   );
+  const writing = useMemo(() => new Set(Object.keys(drafts).filter((k) => drafts[k] === BUSY)), [drafts]);
 
   if (app === undefined) return <View style={{ flex: 1, backgroundColor: p.paper }} />;
   if (app === null)
@@ -170,7 +232,7 @@ export default function GuidedApply() {
 
   // Fill the real form in the app: tailored PDF attached, answers typed in. The student taps Submit.
   const openFilled = async () => {
-    if (!gh || !plan) return;
+    if (!jobForm || !plan) return;
     setBusy('form');
     setError(null);
     try {
@@ -186,7 +248,7 @@ export default function GuidedApply() {
           })
           .catch(() => {});
       }
-      setForm({ url: formUrl(gh.board, gh.id), script: buildFillScript(plan, file) });
+      setForm({ url: formPageUrl(jobForm.target), script: buildFormFillScript(jobForm.target.ats, plan, file) });
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -298,7 +360,7 @@ export default function GuidedApply() {
                 : 'Everything a standard form asks. Tap to copy.'
           }
         >
-          {plan && <PlanList items={plan} onSave={savePlanAnswer} />}
+          {plan && <PlanList items={plan} onSave={savePlanAnswer} writing={writing} onRedraft={redraft} />}
           {!plan && GROUPS.map((g) => {
             const rows = sheet.filter((a) => a.group === g.key && (a.value != null || a.editable || g.key !== 'links'));
             if (!rows.length) return null;
@@ -389,14 +451,14 @@ export default function GuidedApply() {
 }
 
 /** Each question on their form and what goes in it. Unanswered ones get an input right here. */
-function PlanList({ items, onSave }: { items: FillItem[]; onSave: (key: string, value: string) => void }) {
+function PlanList({ items, onSave, writing, onRedraft }: { items: FillItem[]; onSave: (key: string, value: string) => void; writing: Set<string>; onRedraft: (item: FillItem) => void }) {
   const p = usePaper();
   const shown = items.filter((i) => i.source !== 'voluntary');
   const optional = items.length - shown.length;
   return (
     <View>
       {shown.map((i) => (
-        <PlanRow key={`${i.name}:${i.value ?? ''}`} item={i} onSave={onSave} />
+        <PlanRow key={`${i.name}:${i.value ?? ''}`} item={i} onSave={onSave} writing={!!i.saveKey && writing.has(i.saveKey)} onRedraft={onRedraft} />
       ))}
       {optional > 0 && (
         <Mono color={p.inkSoft} style={{ textTransform: 'none', marginTop: 10 }}>
@@ -407,18 +469,20 @@ function PlanList({ items, onSave }: { items: FillItem[]; onSave: (key: string, 
   );
 }
 
-function PlanRow({ item, onSave }: { item: FillItem; onSave: (key: string, value: string) => void }) {
+function PlanRow({ item, onSave, writing, onRedraft }: { item: FillItem; onSave: (key: string, value: string) => void; writing: boolean; onRedraft: (item: FillItem) => void }) {
   const p = usePaper();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(item.value ?? '');
   const canEdit = !!item.saveKey && item.kind !== 'file';
-  const needs = item.value == null && item.source === 'you';
+  const needs = item.value == null && item.source === 'you' && !writing;
   const typing = canEdit && (editing || needs);
   const save = (v: string) => {
     if (item.saveKey) onSave(item.saveKey, v);
     setEditing(false);
   };
-  const tag = item.value == null && item.source !== 'consent' ? (item.required ? 'needs you' : 'optional · left blank') : SOURCE_LABEL[item.source];
+  const tag = writing
+    ? 'writing a draft for this job…'
+    : item.value == null && item.source !== 'consent' ? (item.required ? 'needs you' : 'optional · left blank') : SOURCE_LABEL[item.source];
 
   return (
     <View style={[styles.answer, { borderColor: p.rule, alignItems: 'flex-start' }]}>
@@ -457,6 +521,11 @@ function PlanRow({ item, onSave }: { item: FillItem; onSave: (key: string, value
           {tag}
           {canEdit && !typing ? ' · hold to change' : ''}
         </Mono>
+        {item.source === 'written' && !typing && (
+          <Pressable onPress={() => onRedraft(item)} hitSlop={8} style={{ marginTop: 4, alignSelf: 'flex-start' }}>
+            <Mono color={p.ink} style={{ fontSize: 9, textTransform: 'none', textDecorationLine: 'underline' }}>write another draft</Mono>
+          </Pressable>
+        )}
       </View>
     </View>
   );

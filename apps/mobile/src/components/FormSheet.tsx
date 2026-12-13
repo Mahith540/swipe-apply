@@ -18,8 +18,9 @@ export interface FormSheetProps {
 }
 
 /**
- * The company's real Greenhouse form, inside the app, already filled in. The student reviews it, ticks
- * whatever is theirs to tick, and taps Greenhouse's own Submit. We notice the thank-you page and log it.
+ * The company's real application form (Greenhouse, Lever or Ashby), inside the app, already filled in. The
+ * student reviews it, ticks whatever is theirs to tick, and taps the form's own Submit. We notice the thank-you
+ * page and log it.
  */
 export function FormSheet({ visible, url, script, company, onClose, onSubmitted }: FormSheetProps) {
   const p = usePaper();
