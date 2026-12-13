@@ -30,6 +30,19 @@ const DEFAULT_TITLES: Record<string, string> = {
  * `printerMargins`: the PDF maker applies PAGE_MARGINS itself (the iPhone renderer ignores CSS page margins),
  * so the page sets none. Leave it off for a browser's print dialog or Android, which honour them.
  */
+const PAGE_W = 595 - PAGE_MARGINS.left - PAGE_MARGINS.right; // printable A4 width, pt
+const PAGE_H = 842 - PAGE_MARGINS.top - PAGE_MARGINS.bottom; // printable A4 height, pt
+
+/**
+ * One page, always. The iPhone's PDF maker clips anything past the first page instead of starting a
+ * second, so a long resume lost its last section (often Certifications). Before printing, this steps the
+ * type down (to 82% at most) until the page fits; if even that is not enough the page is left at full
+ * size so the browser can paginate where it does.
+ */
+const FIT_SCRIPT = `(function(){try{var b=document.body,r=document.documentElement,lim=${PAGE_H}*4/3*0.98,f=1;
+while(b.scrollHeight>lim&&f>0.83){f=Math.round((f-0.02)*100)/100;r.style.setProperty('--f',f);}
+if(b.scrollHeight>lim)r.style.setProperty('--f',1);}catch(e){}})();`;
+
 export function resumeHtml(r: ParsedResume, matched: string[], opts: { printerMargins?: boolean } = {}): string {
   // Bold the skills this job asks for wherever they appear, in one pass so tags never nest.
   const hotRe = matched.length
@@ -112,24 +125,24 @@ export function resumeHtml(r: ParsedResume, matched: string[], opts: { printerMa
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${esc(r.name ?? 'Resume')}</title><style>
     @page { size: A4; margin: ${opts.printerMargins ? '0' : `${m.top}pt ${m.right}pt ${m.bottom}pt ${m.left}pt`}; }
-    :root { color-scheme: light; }
+    :root { color-scheme: light; --f: 1; }
     html { -webkit-text-size-adjust: 100%; background: #fff; }
     body { font-family: Charter, 'Bitstream Charter', 'Palatino Linotype', Palatino, Georgia, 'Times New Roman', serif;
-      color: #111; background: #fff; font-size: 9.4pt; line-height: 1.24; margin: 0; }
+      color: #111; background: #fff; font-size: calc(9.4pt * var(--f)); line-height: 1.24; margin: 0; width: ${PAGE_W}pt; }
     .accent, .org, h1, h2, .sl, .lab { color: #2b2f8f; }
     header { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; }
     header .r { text-align: right; }
-    h1 { font-size: 19pt; font-weight: 700; margin: 0 0 1px; letter-spacing: 0.2px; }
+    h1 { font-size: calc(19pt * var(--f)); font-weight: 700; margin: 0 0 1px; letter-spacing: 0.2px; }
     u { text-decoration: underline; text-underline-offset: 1.5px; text-decoration-thickness: 0.5px; }
-    h2 { font-size: 11.5pt; font-weight: 400; font-variant: small-caps; letter-spacing: 0.4px;
+    h2 { font-size: calc(11.5pt * var(--f)); font-weight: 400; font-variant: small-caps; letter-spacing: 0.4px;
       border-bottom: 0.8px solid #111; margin: 8px 0 3px; padding-bottom: 1px; break-after: avoid; page-break-after: avoid; }
     .entry { margin-top: 3px; }
     .row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; break-after: avoid; page-break-after: avoid; }
     .row .l { flex: 1 1 auto; min-width: 0; }
     .row .r { flex: 0 0 auto; white-space: nowrap; text-align: right; }
     .org { font-weight: 700; }
-    .sub { font-size: 9pt; }
-    .detail { font-size: 8.8pt; font-style: italic; }
+    .sub { font-size: calc(9pt * var(--f)); }
+    .detail { font-size: calc(8.8pt * var(--f)); font-style: italic; }
     .detail .lab { font-weight: 700; color: #111; }
     .skills { display: grid; grid-template-columns: max-content 1fr; column-gap: 14px; row-gap: 1px; }
     .sl { font-weight: 700; }
@@ -140,5 +153,6 @@ export function resumeHtml(r: ParsedResume, matched: string[], opts: { printerMa
   </style></head><body>
     <header><div class="l"><h1>${esc(r.name ?? '')}</h1>${left}</div><div class="r">${right}</div></header>
     ${sections}
+    <script>${FIT_SCRIPT}</script>
   </body></html>`;
 }

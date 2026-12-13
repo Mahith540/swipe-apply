@@ -7,7 +7,7 @@ import { Platform } from 'react-native';
 import { updateProfile } from './api';
 import { isDemo, supabase } from './supabase';
 
-import type { ParsedResume } from '../../../../supabase/functions/_shared/parseResume.ts';
+import { PARSER_VERSION, type ParsedResume } from '../../../../supabase/functions/_shared/parseResume.ts';
 export type { ParsedResume };
 
 export interface Resume {
@@ -39,7 +39,7 @@ export async function pickResume(): Promise<PickedFile | null> {
 /* ------------------------------------------------------------------ demo */
 
 const DEMO_PARSED: ParsedResume = {
-  version: 1,
+  version: PARSER_VERSION,
   name: 'Jordan A. Rivera',
   email: 'jordan.rivera@example.edu',
   phone: '(617) 555-0142',
@@ -116,15 +116,37 @@ export async function uploadAndParse(file: PickedFile): Promise<Resume> {
   return resume;
 }
 
+const RESUME_COLUMNS = 'id, file_name, status, parsed, error, created_at, confirmed_at';
+
 export async function fetchResume(): Promise<Resume | null> {
   if (isDemo) return demoResume;
-  const { data, error } = await supabase!
-    .from('resumes')
-    .select('id, file_name, status, parsed, error, created_at, confirmed_at')
-    .eq('is_primary', true)
-    .maybeSingle();
+  const { data, error } = await supabase!.from('resumes').select(RESUME_COLUMNS).eq('is_primary', true).maybeSingle();
   if (error) throw new Error(error.message);
-  return data as Resume | null;
+  const resume = data as Resume | null;
+  // Read by an older parser that dropped parts of it (certifications…): read the same PDF again.
+  if (resume?.parsed && (resume.parsed.version ?? 1) < PARSER_VERSION && (resume.status === 'parsed' || resume.status === 'confirmed')) {
+    return (rereading[resume.id] ??= reread(resume).catch(() => resume));
+  }
+  return resume;
+}
+
+const rereading: Record<string, Promise<Resume>> = {};
+
+/**
+ * Parses the stored PDF again with the current parser. A confirmed resume stays confirmed, keeping what the
+ * student corrected on the proof sheet (name, class year, skills); everything else comes from the new read.
+ */
+async function reread(old: Resume): Promise<Resume> {
+  const sb = supabase!;
+  const fn = await sb.functions.invoke('parse-resume', { body: { resume_id: old.id } });
+  if (fn.error) throw fn.error;
+  const fresh = (fn.data as { parsed?: ParsedResume } | null)?.parsed;
+  if (!fresh || (fresh.version ?? 1) < PARSER_VERSION) throw new Error('Parser not updated yet.');
+  if (old.status !== 'confirmed') return { ...old, parsed: fresh, status: 'parsed' };
+  const kept: ParsedResume = { ...fresh, name: old.parsed!.name, gradYear: old.parsed!.gradYear, skills: old.parsed!.skills };
+  const r = await sb.from('resumes').update({ parsed: kept, status: 'confirmed', confirmed_at: old.confirmed_at }).eq('id', old.id);
+  if (r.error) throw new Error(r.error.message);
+  return { ...old, parsed: kept };
 }
 
 /**

@@ -315,6 +315,16 @@ function Proof({ resume, onReplace }: { resume: Resume; onReplace: () => void })
           ))}
         </Galley>
 
+        {(r.extras ?? []).map((x) => (
+          <Galley key={x.section} label={x.title} note={`${x.items.length} kept as written`}>
+            {x.items.slice(0, 6).map((it, i) => (
+              <View key={i} style={[styles.entry, { borderColor: p.rule }]}>
+                <Body size={14} color={p.inkSoft} numberOfLines={2} style={{ lineHeight: 19 }}>{it}</Body>
+              </View>
+            ))}
+          </Galley>
+        ))}
+
         <Galley label="Skills" note={`${skills.length} set · tap one to remove`}>
           <Animated.View layout={LinearTransition.springify().damping(16)} style={styles.chips}>
             {skills.map((s, i) => {

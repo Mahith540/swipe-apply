@@ -47,8 +47,14 @@ export interface ExtraSection {
   title: string;
   items: string[];
 }
+/**
+ * Bumped when the parser starts keeping something it used to drop, so the app can re-read resumes parsed by an
+ * older version (2: certifications and other sections, headings, course lines, durations, project notes).
+ */
+export const PARSER_VERSION = 2;
+
 export interface ParsedResume {
-  version: 1;
+  version: number;
   name: string | null;
   email: string | null;
   phone: string | null;
@@ -449,7 +455,7 @@ export function parseResume(raw: string): ParsedResume {
   if (!skills.length) warnings.push('No skills found. Add them below so we can match you to roles.');
 
   return {
-    version: 1,
+    version: PARSER_VERSION,
     name,
     email,
     phone,
