@@ -1,0 +1,61 @@
+# Pulls fresh internship / fresher postings into Supabase every day, and marks taken-down ones inactive.
+# Free: a run takes ~3 minutes; private repos get 2,000 Actions minutes a month.
+#
+# Needs two repository secrets (Settings → Secrets and variables → Actions):
+#   SUPABASE_URL               https://<project-ref>.supabase.co
+#   SUPABASE_SERVICE_ROLE_KEY  the project's secret key (sb_secret_…). Server-side only.
+
+name: Ingest jobs
+
+on:
+  schedule:
+    # 00:30 UTC = 06:00 IST, so the morning deck is fresh. GitHub may start scheduled runs a few minutes late.
+    - cron: '30 0 * * *'
+  workflow_dispatch: # "Run workflow" button for a manual run
+    inputs:
+      dry_run:
+        description: 'Dry run (fetch and classify, write nothing)'
+        type: boolean
+        default: false
+
+concurrency:
+  group: ingest
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: services/ingester
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: services/ingester/package-lock.json
+
+      - run: npm ci
+
+      - name: Classifier tests
+        run: node --test test/*.test.ts
+
+      - name: Ingest
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            node src/index.ts --dry-run | grep -v '^    ·'
+            exit "${PIPESTATUS[0]}"
+          else
+            node src/index.ts | grep -v '^    ·'
+            exit "${PIPESTATUS[0]}"
+          fi
+        shell: bash
