@@ -1,0 +1,117 @@
+// Pulls internship / new-grad postings from public ATS boards into Supabase.
+//
+//   node src/index.ts --dry-run          # fetch + classify, print a summary, write nothing
+//   node src/index.ts                    # upsert into Supabase (needs env, see .env.example)
+//   node src/index.ts --only=stripe      # one company
+
+import { readFile } from 'node:fs/promises';
+import { createClient } from '@supabase/supabase-js';
+import { fetchers, type Company } from './sources.ts';
+import { classifyLevel, gradYears } from './classify.ts';
+// The same reader the app and the feed function use, so stored signals always agree with live scoring.
+import { jobSignals } from '../../../supabase/functions/_shared/match.ts';
+
+const args = new Set(process.argv.slice(2));
+const dryRun = args.has('--dry-run');
+const only = [...args].find((a) => a.startsWith('--only='))?.slice(7);
+const CONCURRENCY = 6;
+
+const companies: Company[] = JSON.parse(
+  await readFile(new URL('../companies.json', import.meta.url), 'utf8'),
+).filter((c: Company) => !only || c.board_token === only);
+
+const url = process.env.SUPABASE_URL;
+const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+if (!dryRun && (!url || !key)) {
+  console.error('Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY, or pass --dry-run.');
+  process.exit(1);
+}
+const db = dryRun ? null : createClient(url!, key!, { auth: { persistSession: false } });
+
+let totalKept = 0;
+let signalMs = 0;
+let skillCount = 0;
+const failures: string[] = [];
+
+async function ingest(c: Company) {
+  const raw = await fetchers[c.ats](c.board_token, c);
+  const kept = raw
+    .map((j) => ({ j, level: classifyLevel(j) }))
+    .filter((x) => x.level !== null);
+  totalKept += kept.length;
+  const t0 = performance.now();
+  const signals = new Map(kept.map(({ j }) => [j.external_id, jobSignals({ ...j, company_name: c.name })]));
+  signalMs += performance.now() - t0;
+  for (const sig of signals.values()) skillCount += sig.required.length + sig.bonus.length;
+  console.log(
+    `${c.name.padEnd(22)} ${c.ats.padEnd(10)} ${String(raw.length).padStart(4)} jobs → ${kept.length} student/new-grad`,
+  );
+  if (dryRun) {
+    for (const { j, level } of kept.slice(0, 3)) {
+      const sig = signals.get(j.external_id)!;
+      console.log(`    · [${level}] ${j.title} — ${j.location ?? ''}  {${sig.required.slice(0, 5).join(', ')}${sig.bonus.length ? ` | bonus: ${sig.bonus.slice(0, 3).join(', ')}` : ''}}`);
+    }
+    return;
+  }
+
+  const { data: company, error: cErr } = await db!
+    .from('companies')
+    .upsert({ name: c.name, ats: c.ats, board_token: c.board_token }, { onConflict: 'ats,board_token' })
+    .select('id')
+    .single();
+  if (cErr) throw cErr;
+
+  const now = new Date().toISOString();
+  const rows = kept.map(({ j, level }) => ({
+    company_id: company.id,
+    company_name: c.name,
+    ats: c.ats,
+    external_id: j.external_id,
+    title: j.title,
+    level,
+    location: j.location,
+    remote: j.remote,
+    description: j.description.slice(0, 20000),
+    apply_url: j.apply_url,
+    grad_years: gradYears(j),
+    salary_min: j.salary_min,
+    salary_max: j.salary_max,
+    salary_currency: j.salary_currency,
+    posted_at: j.posted_at,
+    signals: signals.get(j.external_id),
+    is_active: true,
+    last_seen_at: now,
+  }));
+  for (let i = 0; i < rows.length; i += 200) {
+    const { error } = await db!.from('jobs').upsert(rows.slice(i, i + 200), { onConflict: 'ats,external_id' });
+    if (error) throw error;
+  }
+  // Anything from this company we didn't see this run has been taken down.
+  const { error: closeErr } = await db!
+    .from('jobs')
+    .update({ is_active: false })
+    .eq('company_id', company.id)
+    .lt('last_seen_at', now);
+  if (closeErr) throw closeErr;
+  await db!.from('companies').update({ last_ingested_at: now }).eq('id', company.id);
+}
+
+const queue = [...companies];
+await Promise.all(
+  Array.from({ length: CONCURRENCY }, async () => {
+    for (let c = queue.shift(); c; c = queue.shift()) {
+      try {
+        await ingest(c);
+      } catch (e) {
+        failures.push(`${c.name} (${c.ats}/${c.board_token}): ${(e as Error).message}`);
+      }
+    }
+  }),
+);
+
+console.log(`\n${companies.length} companies, ${totalKept} student/new-grad postings${dryRun ? ' (dry run)' : ' upserted'}.`);
+console.log(`signals: ${(skillCount / Math.max(totalKept, 1)).toFixed(1)} skills per posting on average, ${Math.round(signalMs)} ms to read them all.`);
+if (failures.length) {
+  console.log(`\n${failures.length} failed:\n  ${failures.join('\n  ')}`);
+  process.exitCode = 1;
+}

@@ -1,0 +1,13 @@
+{
+  "name": "@swipe-apply/ingester",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "ingest": "node --env-file-if-exists=.env src/index.ts",
+    "ingest:dry": "node src/index.ts --dry-run"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.120.0"
+  },
+  "engines": { "node": ">=22.18" }
+}

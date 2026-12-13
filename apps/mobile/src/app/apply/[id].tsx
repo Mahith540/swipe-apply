@@ -1,0 +1,385 @@
+import * as Clipboard from 'expo-clipboard';
+import { router, useLocalSearchParams } from 'expo-router';
+import * as WebBrowser from 'expo-web-browser';
+import { useEffect, useMemo, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import Animated, { FadeIn, FadeInDown, ZoomIn } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { InkButton } from '../../design/Buttons';
+import { alpha, Motif } from '../../design/Motif';
+import { Stamp } from '../../design/Stamp';
+import { font, hash, ink, inkFor, motifFor, ticketNo, usePaper } from '../../design/tokens';
+import { Body, Display, Mono, MonoBold, Serif } from '../../design/type';
+import { fetchAnswers, fetchApplication, fetchProfile, reportApplication, saveAnswers } from '../../lib/api';
+import { bus } from '../../lib/bus';
+import { answerSheet, BANK_KEYS, missingCount, resumeHtml, saveResumePdf, tailorResume, type Answer } from '../../lib/guided';
+import { success, tick } from '../../lib/haptics';
+import { fetchResume, type Resume } from '../../lib/resume';
+import type { Application, AppStatus, Profile } from '../../lib/types';
+
+const GROUPS: { key: Answer['group']; label: string }[] = [
+  { key: 'you', label: 'about you' },
+  { key: 'links', label: 'links' },
+  { key: 'education', label: 'education' },
+  { key: 'work', label: 'work & eligibility' },
+  { key: 'note', label: 'short answer' },
+];
+const SENT: AppStatus[] = ['applied', 'viewed', 'interview', 'offer', 'rejected'];
+
+/**
+ * Guided apply: everything for one application on one page.
+ * 1. the resume, re-ordered for this job  2. answers ready to paste  3. the company's own form, then "did you send it?"
+ */
+export default function GuidedApply() {
+  const p = usePaper();
+  const insets = useSafeAreaInsets();
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const [app, setApp] = useState<Application | null | undefined>(undefined);
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [resume, setResume] = useState<Resume | null>(null);
+  const [bank, setBank] = useState<Record<string, string>>({});
+  const [note, setNote] = useState<string | null>(null);
+  const [opened, setOpened] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    Promise.all([
+      fetchApplication(id),
+      fetchProfile(),
+      fetchResume().catch(() => null),
+      fetchAnswers().catch(() => ({}) as Record<string, string>),
+    ])
+      .then(([a, pr, r, b]) => {
+        if (!alive) return;
+        setApp(a);
+        setProfile(pr);
+        setResume(r);
+        setBank(b);
+      })
+      .catch(() => alive && setApp(null));
+    return () => {
+      alive = false;
+    };
+  }, [id]);
+
+  const parsed = resume?.status === 'confirmed' || resume?.status === 'parsed' ? resume.parsed : null;
+  const tailored = useMemo(() => (app && parsed ? tailorResume(parsed, app.job) : null), [app, parsed]);
+  const sheet = useMemo(
+    () =>
+      app && profile
+        ? answerSheet(app.job, { ...profile, locations: profile.locations ?? [], work_countries: profile.work_countries ?? [] }, parsed, bank, {
+            matched: tailored?.matched,
+          })
+        : [],
+    [app, profile, parsed, bank, tailored],
+  );
+
+  if (app === undefined) return <View style={{ flex: 1, backgroundColor: p.paper }} />;
+  if (app === null)
+    return (
+      <View style={[styles.gone, { backgroundColor: p.paper }]}>
+        <Display size={34}>Not on the books.</Display>
+        <Serif size={20} color={p.inkSoft}>This application was withdrawn or never existed.</Serif>
+      </View>
+    );
+
+  const job = app.job;
+  const c = inkFor(job.company_name);
+  const sent = SENT.includes(app.status);
+  const left = missingCount(sheet);
+
+  const report = async (status: AppStatus) => {
+    setBusy(status);
+    setError(null);
+    try {
+      await reportApplication(app.id, status);
+      setApp({ ...app, status, method: app.method ?? 'guided', submitted_at: app.submitted_at ?? (status === 'applied' ? new Date().toISOString() : null) });
+      bus.emit('ledger');
+      if (status === 'applied' || status === 'offer' || status === 'interview') success();
+      else tick();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const openForm = async () => {
+    setError(null);
+    if (!sent && app.status !== 'needs_user') {
+      reportApplication(app.id, 'needs_user')
+        .then(() => {
+          setApp((a) => (a ? { ...a, status: 'needs_user', method: 'guided' } : a));
+          bus.emit('ledger');
+        })
+        .catch(() => {});
+    }
+    await WebBrowser.openBrowserAsync(job.apply_url).catch((e) => setError((e as Error).message));
+    setOpened(true);
+  };
+
+  const savePdf = async () => {
+    if (!tailored) return;
+    setBusy('pdf');
+    setError(null);
+    try {
+      await saveResumePdf(resumeHtml(tailored.resume, tailored.matched), `${tailored.resume.name ?? 'Resume'} – ${job.company_name}`);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const saveBank = async (key: string, value: string) => {
+    const v = value.trim();
+    if (key === 'note') return setNote(v || null);
+    if (!v || bank[key] === v || !(BANK_KEYS as readonly string[]).includes(key)) return;
+    setBank((b) => ({ ...b, [key]: v }));
+    await saveAnswers({ [key]: v }).catch((e) => setError((e as Error).message));
+  };
+
+  return (
+    <View style={{ flex: 1, backgroundColor: p.paper }}>
+      <ScrollView contentContainerStyle={{ paddingBottom: 150 }} keyboardShouldPersistTaps="handled">
+        {/* header */}
+        <View style={[styles.header, { backgroundColor: c.bg, paddingTop: insets.top + 14 }]}>
+          <View style={StyleSheet.absoluteFill}>
+            <Motif kind={motifFor(job.company_name)} color={c.partner} line={c.on} seed={hash(job.company_name)} />
+          </View>
+          <View style={styles.headerRow}>
+            <MonoBold color={c.on}>guided apply · Nº {ticketNo(job.id)}</MonoBold>
+            <Pressable onPress={() => (router.canGoBack() ? router.back() : router.replace('/tracker'))} hitSlop={12} style={[styles.close, { backgroundColor: c.on }]}>
+              <MonoBold color={c.bg} style={{ fontSize: 14 }}>✕</MonoBold>
+            </Pressable>
+          </View>
+          <Animated.View entering={FadeInDown.springify().damping(15)}>
+            <View style={[styles.titleCard, { backgroundColor: p.paper }]}>
+              <Display size={30} style={{ letterSpacing: -1 }}>{job.company_name}</Display>
+              <Serif size={21} color={p.inkSoft}>{job.title}</Serif>
+            </View>
+          </Animated.View>
+          {sent && (
+            <Animated.View entering={ZoomIn.springify().damping(10)} style={styles.stamp}>
+              <View style={{ transform: [{ scale: 0.8 }] }}>
+                <Stamp label={app.status === 'applied' ? 'SENT' : app.status.toUpperCase()} color={app.status === 'rejected' ? ink.pink.bg : ink.green.bg} tilt={-12} />
+              </View>
+            </Animated.View>
+          )}
+        </View>
+
+        {/* 1 · resume */}
+        <Step n={1} title="Your resume, re-set for this job" line="Same facts, new order: what they ask for comes first. Nothing added, nothing reworded.">
+          {tailored ? (
+            <View style={[styles.card, { borderColor: p.ink }]}>
+              {!tailored.matched.length && !tailored.missing.length && (
+                <Serif size={18} color={p.inkSoft} style={{ marginBottom: 4 }}>
+                  This posting doesn’t name specific skills, so your resume keeps its own order. Your fundamentals do the talking.
+                </Serif>
+              )}
+              <SkillChips label="they want · you have" skills={tailored.matched} kind="have" />
+              <SkillChips label="they want · not on your resume (so we don't claim it)" skills={tailored.missing} kind="missing" />
+              {tailored.evidence.length > 0 && (
+                <View style={{ gap: 4, marginTop: 4 }}>
+                  <Mono color={p.inkSoft} style={{ fontSize: 9 }}>where your resume proves it</Mono>
+                  {tailored.evidence.slice(0, 5).map((e) => (
+                    <Body key={e.skill} size={14} style={{ lineHeight: 19 }}>
+                      <Body size={14} style={{ fontFamily: font.monoBold }}>{e.skill}</Body> · {e.where.join(', ') || 'Skills'}
+                    </Body>
+                  ))}
+                </View>
+              )}
+              <View style={{ flexDirection: 'row', marginTop: 12 }}>
+                <InkButton label="Save tailored PDF" sub="A4 · ats-friendly · your facts only" busy={busy === 'pdf'} onPress={savePdf} />
+              </View>
+            </View>
+          ) : (
+            <Pressable onPress={() => router.push('/resume')} style={[styles.card, styles.dashed, { borderColor: p.ink }]}>
+              <Serif size={20} color={p.inkSoft}>Add and proof your resume first. We tailor from it and never invent anything.</Serif>
+              <MonoBold color={p.accent}>add resume →</MonoBold>
+            </Pressable>
+          )}
+        </Step>
+
+        {/* 2 · answers */}
+        <Step
+          n={2}
+          title="Answers, ready to paste"
+          line={left ? `${left} still need you. Fill them once and we remember them for every form.` : 'Everything a standard form asks. Tap to copy.'}
+        >
+          {GROUPS.map((g) => {
+            const rows = sheet.filter((a) => a.group === g.key && (a.value != null || a.editable || g.key !== 'links'));
+            if (!rows.length) return null;
+            return (
+              <View key={g.key} style={{ marginBottom: 12 }}>
+                <Mono color={p.inkSoft} style={{ fontSize: 9, marginBottom: 4 }}>{g.label}</Mono>
+                {rows.map((a) => (
+                  <AnswerRow key={`${a.key}:${a.value ?? ''}`} a={a.key === 'note' && note ? { ...a, value: note } : a} onSave={saveBank} />
+                ))}
+              </View>
+            );
+          })}
+        </Step>
+
+        {/* 3 · send */}
+        <Step n={3} title={sent ? 'Sent. Now the waiting.' : 'Send it on their form'} line={sent ? 'Tell us when you hear back, so your ledger stays true.' : `Opens ${job.company_name}'s own application page. Attach the PDF, paste the answers, submit.`}>
+          {!sent && (
+            <View style={{ flexDirection: 'row' }}>
+              <InkButton label="Open application form" sub={`${job.ats} · ${opened ? 'open it again' : 'in-app browser'}`} onPress={openForm} />
+            </View>
+          )}
+          {!sent && opened && (
+            <Animated.View entering={FadeInDown.springify().damping(15)} style={[styles.card, { borderColor: p.ink, marginTop: 14 }]}>
+              <Display size={24} style={{ letterSpacing: -0.6 }}>Did you submit it?</Display>
+              <View style={styles.choices}>
+                <Choice label="Yes, it’s sent" color={ink.green.bg} busy={busy === 'applied'} onPress={() => report('applied')} />
+                <Choice label="Not yet" onPress={() => setOpened(false)} />
+              </View>
+            </Animated.View>
+          )}
+          {!sent && !opened && (
+            <Pressable onPress={() => report('applied')} hitSlop={8} style={{ marginTop: 12, alignSelf: 'flex-start' }}>
+              <Mono color={p.inkSoft} style={{ textTransform: 'none' }}>Already applied another way? Mark it sent →</Mono>
+            </Pressable>
+          )}
+          {sent && (
+            <Animated.View entering={FadeIn} style={styles.choices}>
+              {(['interview', 'offer', 'rejected'] as const).map((s) => (
+                <Choice
+                  key={s}
+                  label={s === 'interview' ? 'Got an interview' : s === 'offer' ? 'Got an offer!' : 'Heard no'}
+                  color={app.status === s ? (s === 'rejected' ? ink.pink.bg : s === 'offer' ? ink.yellow.bg : ink.lilac.bg) : undefined}
+                  busy={busy === s}
+                  onPress={() => (app.status === s ? report('applied') : report(s))}
+                />
+              ))}
+            </Animated.View>
+          )}
+          {error && <MonoBold color={ink.pink.bg} style={{ marginTop: 12, textTransform: 'none' }}>{error}</MonoBold>}
+        </Step>
+      </ScrollView>
+    </View>
+  );
+}
+
+function Step({ n, title, line, children }: { n: number; title: string; line: string; children: React.ReactNode }) {
+  const p = usePaper();
+  return (
+    <Animated.View entering={FadeInDown.delay(80 + n * 70).springify().damping(16)} style={styles.step}>
+      <View style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-start', marginBottom: 12 }}>
+        <View style={[styles.num, { backgroundColor: p.ink }]}>
+          <Display size={20} color={p.paper}>{n}</Display>
+        </View>
+        <View style={{ flex: 1 }}>
+          <Display size={24} style={{ letterSpacing: -0.7 }}>{title}</Display>
+          <Body size={14} color={p.inkSoft} style={{ lineHeight: 19, marginTop: 2 }}>{line}</Body>
+        </View>
+      </View>
+      {children}
+    </Animated.View>
+  );
+}
+
+function SkillChips({ label, skills, kind }: { label: string; skills: string[]; kind: 'have' | 'missing' }) {
+  const p = usePaper();
+  if (!skills.length) return null;
+  return (
+    <View style={{ gap: 6, marginBottom: 10 }}>
+      <Mono color={p.inkSoft} style={{ fontSize: 9 }}>{label}</Mono>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+        {skills.map((s) => (
+          <View key={s} style={[styles.chip, kind === 'have' ? { backgroundColor: ink.green.bg } : { borderWidth: 1.5, borderColor: p.ink, borderStyle: 'dashed' }]}>
+            <Body size={13} color={kind === 'have' ? ink.green.on : p.ink} style={{ fontFamily: font.monoBold }}>{s}</Body>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+function AnswerRow({ a, onSave }: { a: Answer; onSave: (key: string, value: string) => void }) {
+  const p = usePaper();
+  const [copied, setCopied] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(a.value ?? ''); // rows are keyed by value, so a new value remounts with a fresh draft
+
+  const copy = async () => {
+    if (!a.value) return;
+    await Clipboard.setStringAsync(a.value);
+    tick();
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1200);
+  };
+  const empty = a.value == null;
+  const typing = a.editable && (editing || empty);
+
+  return (
+    <View style={[styles.answer, { borderColor: p.rule }]}>
+      <View style={{ flex: 1 }}>
+        <Mono color={p.inkSoft} style={{ textTransform: 'none', letterSpacing: 0.3 }}>{a.label}</Mono>
+        {typing ? (
+          <TextInput
+            value={draft}
+            onChangeText={setDraft}
+            onBlur={() => {
+              onSave(a.key, draft);
+              setEditing(false);
+            }}
+            onSubmitEditing={() => {
+              onSave(a.key, draft);
+              setEditing(false);
+            }}
+            multiline={a.key === 'note'}
+            placeholder="add this"
+            placeholderTextColor={alpha(p.ink, 0.35)}
+            style={[styles.input, { color: p.ink, borderColor: empty ? ink.yellow.bg : p.ink }, a.key === 'note' && { minHeight: 92 }]}
+          />
+        ) : (
+          <Pressable onPress={copy} onLongPress={() => a.editable && setEditing(true)}>
+            <Body size={16} color={empty ? p.inkSoft : p.ink} style={{ lineHeight: 22 }}>{a.value ?? 'Not on your resume'}</Body>
+          </Pressable>
+        )}
+        {a.hint && <Mono color={p.inkSoft} style={{ fontSize: 9, textTransform: 'none', letterSpacing: 0.2, marginTop: 3 }}>{a.hint}{a.editable && !typing ? ' · hold to edit' : ''}</Mono>}
+      </View>
+      {!typing && a.value != null && (
+        <Pressable onPress={copy} hitSlop={8} accessibilityLabel={`Copy ${a.label}`} style={[styles.copy, { borderColor: p.ink, backgroundColor: copied ? ink.green.bg : 'transparent' }]}>
+          <MonoBold color={copied ? ink.green.on : p.ink} style={{ fontSize: 9 }}>{copied ? 'copied' : 'copy'}</MonoBold>
+        </Pressable>
+      )}
+    </View>
+  );
+}
+
+function Choice({ label, color, busy, onPress }: { label: string; color?: string; busy?: boolean; onPress: () => void }) {
+  const p = usePaper();
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={busy}
+      style={({ pressed }) => [styles.choice, { borderColor: p.ink, backgroundColor: color ?? 'transparent', opacity: busy ? 0.5 : 1, transform: [{ scale: pressed ? 0.97 : 1 }] }]}
+    >
+      <MonoBold color={color ? '#111' : p.ink}>{busy ? '…' : label}</MonoBold>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  gone: { flex: 1, padding: 28, justifyContent: 'center', gap: 8 },
+  header: { paddingHorizontal: 18, paddingBottom: 22, overflow: 'hidden', minHeight: 230, justifyContent: 'space-between' },
+  headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  close: { width: 34, height: 34, borderRadius: 99, alignItems: 'center', justifyContent: 'center' },
+  titleCard: { borderRadius: 20, padding: 16, marginTop: 60, transform: [{ rotate: '-1deg' }] },
+  stamp: { position: 'absolute', right: 8, bottom: 70 },
+  step: { paddingHorizontal: 18, paddingTop: 26, maxWidth: 680, width: '100%', alignSelf: 'center' },
+  num: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center', transform: [{ rotate: '-6deg' }] },
+  card: { borderWidth: 2, borderRadius: 20, padding: 16 },
+  dashed: { borderStyle: 'dashed', gap: 6 },
+  chip: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 99 },
+  answer: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, borderBottomWidth: 1.5, borderStyle: 'dashed' },
+  input: { fontFamily: font.body, fontSize: 16, borderWidth: 2, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 8, marginTop: 4, textAlignVertical: 'top' },
+  copy: { borderWidth: 2, borderRadius: 99, paddingHorizontal: 12, paddingVertical: 7 },
+  choices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
+  choice: { borderWidth: 2, borderRadius: 99, paddingHorizontal: 14, paddingVertical: 10 },
+});

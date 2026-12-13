@@ -1,0 +1,9 @@
+node_modules/
+.env
+.env*.local
+.DS_Store
+.expo/
+dist/
+
+# Supabase CLI link state (project ref, pooler URL): machine-local
+supabase/.temp/
