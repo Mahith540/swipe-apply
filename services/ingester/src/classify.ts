@@ -1,5 +1,6 @@
 // Decides whether a posting is for students / new grads, and which grad years it targets.
 
+import { jobCountries } from '../../../supabase/functions/_shared/match.ts';
 import type { RawJob } from './sources.ts';
 
 export type Level = 'internship' | 'new_grad';
@@ -37,4 +38,14 @@ export function gradYears(job: RawJob): number[] {
     }
   }
   return [...years].sort();
+}
+
+/**
+ * Is this posting in one of `countries` (ISO codes)? Its location decides ("Bengaluru", "Remote - India",
+ * "Gurugram, Haryana"); when the location names no country ("In-Office", "Flexible"), the title can
+ * ("Software Engineer Intern - London, UK"). Naming no country at all means no.
+ */
+export function inCountries(location: string | null, countries: string[], title = ''): boolean {
+  const where = jobCountries(location).length ? jobCountries(location) : jobCountries(title);
+  return where.some((c) => countries.includes(c));
 }
