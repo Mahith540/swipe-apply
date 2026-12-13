@@ -1,0 +1,38 @@
+<!-- Supabase → Authentication → Emails → Templates. Paste into BOTH "Magic link" and "Confirm sign up".
+     Subject line for both:  {{ .Token }} is your SwipeApply code
+     The app asks for the code, so the code ({{ .Token }}) is the whole email. No links to click. -->
+<!doctype html>
+<html lang="en">
+  <body style="margin:0;padding:0;background:#F4EEE1;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F4EEE1;padding:32px 12px;">
+      <tr>
+        <td align="center">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:440px;background:#FFFDF7;border:2px solid #1A1A1A;border-radius:20px;">
+            <tr>
+              <td style="background:#FF4F9A;border-radius:18px 18px 0 0;padding:18px 24px;">
+                <span style="font-family:'Courier New',monospace;font-size:12px;letter-spacing:2px;color:#1A1A1A;font-weight:bold;">SWIPE/APPLY · ADMIT ONE</span>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:28px 24px 8px;font-family:Helvetica,Arial,sans-serif;color:#1A1A1A;">
+                <div style="font-size:26px;font-weight:800;letter-spacing:-0.5px;line-height:1.1;">Your sign-in code</div>
+                <div style="font-size:15px;color:#555;margin-top:8px;line-height:1.4;">Type this in the app to sign in. It works once and expires in an hour.</div>
+              </td>
+            </tr>
+            <tr>
+              <td align="center" style="padding:18px 24px 22px;">
+                <div style="display:inline-block;background:#FFD23F;border:2px solid #1A1A1A;border-radius:14px;padding:14px 22px;font-family:'Courier New',monospace;font-size:34px;font-weight:bold;letter-spacing:8px;color:#1A1A1A;">{{ .Token }}</div>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:0 24px 24px;font-family:Helvetica,Arial,sans-serif;font-size:13px;color:#666;line-height:1.5;border-top:2px dashed #E2D9C6;">
+                <p style="margin:16px 0 0;">Didn’t ask for this? Ignore it. Nobody can sign in without the code, and we never ask for it by phone or chat.</p>
+              </td>
+            </tr>
+          </table>
+          <div style="font-family:'Courier New',monospace;font-size:11px;color:#8A8170;margin-top:14px;letter-spacing:1px;">SWIPE RIGHT · WE PREP · YOU SEND</div>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>
