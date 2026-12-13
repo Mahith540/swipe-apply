@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { classifyLevel, gradYears, inCountries } from '../src/classify.ts';
+import { classifyLevel, gradYears, inCountries, requiredYears } from '../src/classify.ts';
 import type { RawJob } from '../src/sources.ts';
 
 const job = (title: string, description = '', employment_type: string | null = null): RawJob => ({
@@ -40,4 +40,24 @@ test('India only: Indian cities, states and "Remote - India" count; elsewhere an
   assert.ok(!inCountries('In-Office', IN, 'Software Engineer Intern (2027) - London, UK'));
   assert.ok(inCountries('In-Office', IN, 'Software Engineer Intern - Bengaluru'));
   assert.ok(inCountries('London, UK', ['IN', 'GB']));
+});
+
+test('experienced hires are dropped even when the board calls them entry level (Bosch)', () => {
+  assert.equal(classifyLevel(job('Developer : C++/ADAS', 'Experience\n• 3-7 Years\nSkills: C++', 'Entry level')), null);
+  assert.equal(classifyLevel(job('Feature Owner', 'ADAS Feature Owner (FO) with 7 to 10 years of experience', 'Entry level')), null);
+  assert.equal(classifyLevel(job('Process Associate', 'Experience :\n• CA Fresher, Minimum 3-5 Years’ experience in manufacturing')), null);
+  assert.equal(classifyLevel(job('IN_RBAI_Senior Process Engineer Pick and Place', '', 'Entry level')), null);
+  // an "intern" that wants years of work is not an internship for a student
+  assert.equal(classifyLevel(job('AI Researcher Intern', '• 2-3 years of experience in Deep Learning')), null);
+  // one year only when freshers are welcome too
+  assert.equal(classifyLevel(job('Software Development Engineer 1', 'work experience of 1+ years')), null);
+  assert.equal(classifyLevel(job('SDR', 'Freshers or candidates with up to 1 year of work experience', 'Entry level')), 'new_grad');
+});
+
+test('fresher roles stay', () => {
+  assert.equal(classifyLevel(job('SDE I', '0-1 years in software development')), 'new_grad');
+  assert.equal(classifyLevel(job('Associate - Motor Insurance', 'Experience: 0 months – 5 years | Freshers welcome')), 'new_grad');
+  assert.equal(classifyLevel(job('Software Engineering Intern', 'We have been building for 12 years. Founded 25 years ago.')), 'internship');
+  assert.equal(requiredYears('Our customers include 500+ companies; we process 2 years of data'), null);
+  assert.equal(requiredYears('• 1–3 years in product analytics'), 1);
 });

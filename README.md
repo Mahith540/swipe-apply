@@ -88,7 +88,7 @@ backfill them. If the function is unreachable, the app falls back to `get_feed()
 
 ```bash
 npx supabase functions deploy feed
-node --test supabase/functions/_shared/*.test.ts services/ingester/test/*.test.ts   # 67 tests
+node --test supabase/functions/_shared/*.test.ts services/ingester/test/*.test.ts   # 81 tests
 ```
 
 ## Guided apply
@@ -114,10 +114,11 @@ Students still can't write `applications` directly. `report_application()` only 
 truthfully report on their own application: opened the form (`needs_user`), sent it (`applied`), then
 interview, offer or rejected (and back to applied, to undo a mis-tap).
 
-### Greenhouse: the form, filled in (Phase 2b)
+### The form, filled in: Greenhouse, Lever, Ashby (Phase 2b, 2c)
 
-Greenhouse forms load reCAPTCHA Enterprise, so a server robot can't (and shouldn't) submit them. Instead the app
-fills the real form on the student's phone and the student taps Greenhouse's own **Submit**:
+These forms load reCAPTCHA or hCaptcha, so a server robot can't (and shouldn't) submit them. Instead the app
+fills the real form on the student's phone and the student taps the form's own **Submit**. All three share one
+question shape and one planner (`_shared/applyForm.ts`, `_shared/forms.ts`); Greenhouse is described first:
 
 1. `_shared/greenhouse.ts` reads the job's own questions from the public Job Board API
    (`boards-api.greenhouse.io/v1/boards/{board}/jobs/{id}?questions=true`) and `planFill()` decides each answer
@@ -134,6 +135,21 @@ fills the real form on the student's phone and the student taps Greenhouse's own
    Greenhouse's upload fields, then checking the file shows as attached).
    It reports what it filled and never touches Submit. When the thank-you page appears the app logs the
    application as sent. On web, where a page can't fill another site, the normal guided flow is used.
+
+**Lever** (`_shared/lever.ts`): no questions API, but the apply page (`jobs.lever.co/{board}/{id}/apply`) is
+server-rendered HTML. Standard fields are plain inputs (`name`, `email`, `org`, `urls[LinkedIn]`…), and each block
+of custom questions carries its definition as JSON in a hidden `cards[{id}][baseTemplate]` input; its fields are
+`cards[{id}][field{n}]`. The page script attaches the resume first (Lever reads it and fills untouched fields),
+waits for that, then types our answers over its guesses, ticks radios / checkboxes, picks dropdowns and the
+location through Lever's own picker. hCaptcha stays the student's.
+
+**Ashby** (`_shared/ashby.ts`): the form is a React app built from Ashby's public job-board GraphQL
+(`jobs.ashbyhq.com/api/non-user-graphql`, `ApiJobPosting`), which gives the fields; on the page each input's id
+is the field's `path`, inside `[data-field-path]`. Yes/No questions are buttons, single choices and location are
+type-ahead boxes, multi choices are checkboxes. Ashby's own "Autofill from resume" box is never used.
+
+Demographic questions are never answered or remembered, even when a form makes one required (Meesho's
+Lever form does): the student answers those on the form each time.
 
 ## Ingest jobs
 
@@ -191,7 +207,7 @@ Schedule it for free with a GitHub Actions cron or a crontab on the Oracle Alway
 - [ ] **Phase 1.7**: partnerships for Internshala / Unstop / campus feeds; let companies post fresher roles directly
 - [x] **Phase 2a**: guided apply: tailored resume PDF, answer sheet, open the company's form, self-reported status
 - [x] **Phase 2b**: Greenhouse forms filled in the app (questions answered, resume attached); the student taps Submit
-- [ ] **Phase 2c**: the same for Lever and Ashby forms
+- [x] **Phase 2c**: the same for Lever and Ashby forms
 - [ ] **Phase 3**: Android and web beta, Sentry, PostHog, account deletion endpoint (required by Apple)
 - [ ] **Phase 4**: iOS (Apple Developer Program, $99/yr), TestFlight, App Store
 - [ ] **Phase 5**: RevenueCat paywall (free plan: 5 auto-applies a day; Pro: more)
