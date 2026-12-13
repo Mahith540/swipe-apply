@@ -13,6 +13,17 @@ export {
   type Answer,
 } from '../../../../supabase/functions/_shared/answers.ts';
 export { tailorResume, type Tailored } from '../../../../supabase/functions/_shared/tailor.ts';
+export {
+  formUrl,
+  parseGreenhouseUrl,
+  planFill,
+  questionsUrl,
+  SOURCE_LABEL,
+  stillNeeded,
+  type FillItem,
+  type GhJob,
+} from '../../../../supabase/functions/_shared/greenhouse.ts';
+export { buildFillScript, type FillMessage } from '../../../../supabase/functions/_shared/greenhouseFill.ts';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
@@ -64,6 +75,13 @@ export function resumeHtml(r: ParsedResume, matched: string[]): string {
     ${section('Experience', experience)}
     ${section('Projects', projects)}
   </body></html>`;
+}
+
+/** The tailored resume as a base64 PDF, for attaching inside the in-app form (native only). */
+export async function resumePdfBase64(html: string): Promise<string> {
+  const { base64 } = await Print.printToFileAsync({ html, width: 595, height: 842, base64: true });
+  if (!base64) throw new Error('Could not make the resume PDF.');
+  return base64;
 }
 
 /** Native: render to a PDF and open the share sheet (Save to Files, Drive, mail…). Web: the browser's print dialog. */

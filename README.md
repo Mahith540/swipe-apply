@@ -88,7 +88,7 @@ backfill them. If the function is unreachable, the app falls back to `get_feed()
 
 ```bash
 npx supabase functions deploy feed
-node --test supabase/functions/_shared/*.test.ts services/ingester/test/*.test.ts   # 48 tests
+node --test supabase/functions/_shared/*.test.ts services/ingester/test/*.test.ts   # 55 tests
 ```
 
 ## Guided apply
@@ -113,6 +113,24 @@ Swiping right queues an application; nothing is sent automatically yet. Tapping 
 Students still can't write `applications` directly. `report_application()` only allows the moves a person can
 truthfully report on their own application: opened the form (`needs_user`), sent it (`applied`), then
 interview, offer or rejected (and back to applied, to undo a mis-tap).
+
+### Greenhouse: the form, filled in (Phase 2b)
+
+Greenhouse forms load reCAPTCHA Enterprise, so a server robot can't (and shouldn't) submit them. Instead the app
+fills the real form on the student's phone and the student taps Greenhouse's own **Submit**:
+
+1. `_shared/greenhouse.ts` reads the job's own questions from the public Job Board API
+   (`boards-api.greenhouse.io/v1/boards/{board}/jobs/{id}?questions=true`) and `planFill()` decides each answer
+   from the resume, setup and `answers_bank`. Dropdowns only ever get one of the form's own options.
+   Consent questions (privacy, NDA, background verification) are never answered for them, and neither are
+   voluntary questions (gender, pronouns, EEO).
+2. Step 2 of the apply screen becomes the list of *their* questions with what goes in each. Required answers we
+   don't know get an input right there, saved under the question (`q:…`) so the same question elsewhere fills itself.
+3. **Open the form, filled in** (iOS/Android) opens `job-boards.greenhouse.io/{board}/jobs/{id}` in a
+   `react-native-webview` sheet and injects `_shared/greenhouseFill.ts`. It types the answers, picks dropdown
+   options (react-select), sets the +91 country code and the location, and attaches the tailored resume PDF.
+   It reports what it filled and never touches Submit. When the thank-you page appears the app logs the
+   application as sent. On web, where a page can't fill another site, the normal guided flow is used.
 
 ## Ingest jobs
 
@@ -165,7 +183,8 @@ Schedule it for free with a GitHub Actions cron or a crontab on the Oracle Alway
 - [x] **Phase 1.6**: more Indian sources: Kula boards, 19 more Indian startups (73 boards, 56 India postings)
 - [ ] **Phase 1.7**: partnerships for Internshala / Unstop / campus feeds; let companies post fresher roles directly
 - [x] **Phase 2a**: guided apply: tailored resume PDF, answer sheet, open the company's form, self-reported status
-- [ ] **Phase 2b**: auto-submit for simple forms (Greenhouse first) with consent, preview and daily caps; never past a CAPTCHA
+- [x] **Phase 2b**: Greenhouse forms filled in the app (questions answered, resume attached); the student taps Submit
+- [ ] **Phase 2c**: the same for Lever and Ashby forms
 - [ ] **Phase 3**: Android and web beta, Sentry, PostHog, account deletion endpoint (required by Apple)
 - [ ] **Phase 4**: iOS (Apple Developer Program, $99/yr), TestFlight, App Store
 - [ ] **Phase 5**: RevenueCat paywall (free plan: 5 auto-applies a day; Pro: more)
