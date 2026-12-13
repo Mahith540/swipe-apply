@@ -3,11 +3,15 @@
 //   node src/index.ts --dry-run          # fetch + classify, print a summary, write nothing
 //   node src/index.ts                    # upsert into Supabase (needs env, see .env.example)
 //   node src/index.ts --only=stripe      # one company
+//
+// Only postings located in INGEST_COUNTRIES are kept (ISO codes, comma-separated; default "IN": SwipeApply is
+// India-first). A posting counts when its location names one of them ("Bengaluru", "Remote - India", "Gurugram,
+// Haryana"); remote or blank locations that name no country are skipped, since global boards mean the US by them.
 
 import { readFile } from 'node:fs/promises';
 import { createClient } from '@supabase/supabase-js';
 import { fetchers, type Company } from './sources.ts';
-import { classifyLevel, gradYears } from './classify.ts';
+import { classifyLevel, gradYears, inCountries } from './classify.ts';
 // The same reader the app and the feed function use, so stored signals always agree with live scoring.
 import { jobSignals } from '../../../supabase/functions/_shared/match.ts';
 
@@ -15,6 +19,8 @@ const args = new Set(process.argv.slice(2));
 const dryRun = args.has('--dry-run');
 const only = [...args].find((a) => a.startsWith('--only='))?.slice(7);
 const CONCURRENCY = 6;
+const COUNTRIES = (process.env.INGEST_COUNTRIES || 'IN').split(',').map((c) => c.trim().toUpperCase()).filter(Boolean);
+
 
 const companies: Company[] = JSON.parse(
   await readFile(new URL('../companies.json', import.meta.url), 'utf8'),
@@ -29,22 +35,23 @@ if (!dryRun && (!url || !key)) {
 const db = dryRun ? null : createClient(url!, key!, { auth: { persistSession: false } });
 
 let totalKept = 0;
+let elsewhere = 0;
 let signalMs = 0;
 let skillCount = 0;
 const failures: string[] = [];
 
 async function ingest(c: Company) {
   const raw = await fetchers[c.ats](c.board_token, c);
-  const kept = raw
-    .map((j) => ({ j, level: classifyLevel(j) }))
-    .filter((x) => x.level !== null);
+  const levelled = raw.map((j) => ({ j, level: classifyLevel(j) })).filter((x) => x.level !== null);
+  const kept = levelled.filter((x) => inCountries(x.j.location, COUNTRIES, x.j.title));
+  elsewhere += levelled.length - kept.length;
   totalKept += kept.length;
   const t0 = performance.now();
   const signals = new Map(kept.map(({ j }) => [j.external_id, jobSignals({ ...j, company_name: c.name })]));
   signalMs += performance.now() - t0;
   for (const sig of signals.values()) skillCount += sig.required.length + sig.bonus.length;
   console.log(
-    `${c.name.padEnd(22)} ${c.ats.padEnd(10)} ${String(raw.length).padStart(4)} jobs → ${kept.length} student/new-grad`,
+    `${c.name.padEnd(22)} ${c.ats.padEnd(10)} ${String(raw.length).padStart(4)} jobs → ${kept.length} student/new-grad in ${COUNTRIES.join('/')}${levelled.length > kept.length ? ` (${levelled.length - kept.length} elsewhere skipped)` : ''}`,
   );
   if (dryRun) {
     for (const { j, level } of kept.slice(0, 3)) {
@@ -109,7 +116,7 @@ await Promise.all(
   }),
 );
 
-console.log(`\n${companies.length} companies, ${totalKept} student/new-grad postings${dryRun ? ' (dry run)' : ' upserted'}.`);
+console.log(`\n${companies.length} companies, ${totalKept} student/new-grad postings in ${COUNTRIES.join('/')}${dryRun ? ' (dry run)' : ' upserted'}; ${elsewhere} elsewhere skipped.`);
 console.log(`signals: ${(skillCount / Math.max(totalKept, 1)).toFixed(1)} skills per posting on average, ${Math.round(signalMs)} ms to read them all.`);
 if (failures.length) {
   console.log(`\n${failures.length} failed:\n  ${failures.join('\n  ')}`);

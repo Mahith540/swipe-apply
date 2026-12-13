@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { classifyLevel, gradYears } from '../src/classify.ts';
+import { classifyLevel, gradYears, inCountries } from '../src/classify.ts';
 import type { RawJob } from '../src/sources.ts';
 
 const job = (title: string, description = '', employment_type: string | null = null): RawJob => ({
@@ -30,4 +30,14 @@ test('batch and passout years', () => {
   assert.deepEqual(gradYears(job('SDE Intern', `Eligibility: ${y} and ${y + 1} batch only.`)), [y, y + 1]);
   assert.deepEqual(gradYears(job('Trainee', `B.Tech ${y + 1} passouts can apply.`)), [y + 1]);
   assert.deepEqual(gradYears(job('Trainee', `Year of passing: ${y}`)), [y]);
+});
+
+test('India only: Indian cities, states and "Remote - India" count; elsewhere and placeless do not', () => {
+  const IN = ['IN'];
+  for (const loc of ['Bengaluru', 'Bangalore, Karnataka', 'Remote - India', 'Gurugram, Haryana', 'Hyderabad, Telangana, India', 'Mumbai'])
+    assert.ok(inCountries(loc, IN), loc);
+  for (const loc of ['San Francisco, CA', 'London, UK', 'Remote', 'Singapore', null]) assert.ok(!inCountries(loc, IN), String(loc));
+  assert.ok(!inCountries('In-Office', IN, 'Software Engineer Intern (2027) - London, UK'));
+  assert.ok(inCountries('In-Office', IN, 'Software Engineer Intern - Bengaluru'));
+  assert.ok(inCountries('London, UK', ['IN', 'GB']));
 });

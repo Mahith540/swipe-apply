@@ -88,7 +88,7 @@ backfill them. If the function is unreachable, the app falls back to `get_feed()
 
 ```bash
 npx supabase functions deploy feed
-node --test supabase/functions/_shared/*.test.ts services/ingester/test/*.test.ts   # 66 tests
+node --test supabase/functions/_shared/*.test.ts services/ingester/test/*.test.ts   # 67 tests
 ```
 
 ## Guided apply
@@ -143,6 +143,10 @@ npm install
 npm run ingest:dry      # fetch and classify, print a summary, write nothing
 npm run ingest          # upsert into Supabase, and mark taken-down postings inactive
 ```
+
+Only postings located in India are kept (`INGEST_COUNTRIES`, comma-separated ISO codes, default `IN`): a city,
+state or "Remote - India" in the location, or in the title when the location names no place. Plain "Remote" is
+skipped, since on global boards it usually means US-only. Postings no longer kept are marked inactive.
 
 Add companies to `services/ingester/companies.json` (`ats` + `board_token`, the slug in the
 company's careers URL, e.g. `boards.greenhouse.io/<token>`, `jobs.lever.co/<token>`,
