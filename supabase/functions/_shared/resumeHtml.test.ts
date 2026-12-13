@@ -56,3 +56,10 @@ test('sections follow the student\'s order and headings; extra sections are kept
 test('text is escaped', () => {
   assert.match(resumeHtml({ ...r, name: 'A <b>&' }, []), /<h1>A &lt;b&gt;&amp;<\/h1>/);
 });
+
+test('the page shrinks its type to fit one A4 page (the iPhone clips a second page)', () => {
+  const html = resumeHtml({ ...r }, [], { printerMargins: true });
+  assert.match(html, /body \{[^}]*width: 523pt;/);
+  assert.match(html, /font-size: calc\(9\.4pt \* var\(--f\)\)/);
+  assert.match(html, /<script>\(function\(\)\{[^<]*setProperty\('--f'/);
+});

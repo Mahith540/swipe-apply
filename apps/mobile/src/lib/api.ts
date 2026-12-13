@@ -3,7 +3,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { DEMO_JOBS } from './demo';
 import { isDemo, supabase } from './supabase';
-import { parseGreenhouseUrl, questionsUrl, type GhJob } from './guided';
+import { canFill, fetchFormQuestions as fetchQuestions, parseFormUrl, type FormQuestion, type FormTarget } from './guided';
 import type { Application, AppStatus, Job, Profile, SwipeDir } from './types';
 
 const demo = {
@@ -156,20 +156,34 @@ export async function resetDemoOnboarding(): Promise<void> {
   await AsyncStorage.removeItem(DEMO_ONBOARDED).catch(() => {});
 }
 
-/** Board and job id of a Greenhouse posting, even when it is embedded on the company's own careers site. */
-export async function greenhouseTarget(job: Job): Promise<{ board: string; id: string } | null> {
-  if (job.ats !== 'greenhouse') return null;
-  const direct = parseGreenhouseUrl(job.apply_url);
+/**
+ * Where a job's application form is (Greenhouse, Lever or Ashby), even when a Greenhouse form is embedded on
+ * the company's own careers site. null for an ATS we can't fill.
+ */
+export async function formTarget(job: Job): Promise<FormTarget | null> {
+  if (!canFill(job.ats)) return null;
+  const direct = parseFormUrl(job.ats, job.apply_url);
   if (direct || isDemo) return direct;
   const row = must(
     await supabase!.from('jobs').select('external_id, company:companies(board_token)').eq('id', job.id).maybeSingle(),
   ) as unknown as { external_id: string; company: { board_token: string } | null } | null;
-  return row?.company?.board_token ? { board: row.company.board_token, id: row.external_id } : null;
+  return row?.company?.board_token ? { ats: job.ats, board: row.company.board_token, id: row.external_id } : null;
 }
 
-/** The questions on a Greenhouse application form (public Job Board API). */
-export async function fetchGreenhouseQuestions(board: string, id: string): Promise<GhJob> {
-  const res = await fetch(questionsUrl(board, id));
-  if (!res.ok) throw new Error(`Greenhouse said ${res.status}`);
-  return (await res.json()) as GhJob;
+/** The questions on a job's application form, from the ATS's own public data. */
+export const fetchFormQuestions = (t: FormTarget): Promise<FormQuestion[]> => fetchQuestions(t);
+
+/**
+ * Claude's draft of the student's answer to one open question on this job's form, written from their resume
+ * and the job post (draft-answer function). Saved drafts come back free; `fresh` asks for a new one.
+ * null in the demo, where there is no server.
+ */
+export async function draftAnswer(jobId: string, question: string, fresh = false): Promise<string | null> {
+  if (isDemo) return null;
+  const fn = await supabase!.functions.invoke('draft-answer', { body: { job_id: jobId, question, fresh } });
+  if (fn.error) {
+    const msg = await (fn.error as { context?: Response }).context?.json?.().catch(() => null);
+    throw new Error(msg?.error ?? fn.error.message);
+  }
+  return (fn.data as { draft?: string } | null)?.draft ?? null;
 }

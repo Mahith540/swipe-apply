@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseResume } from './parseResume.ts';
+import { PARSER_VERSION, parseResume } from './parseResume.ts';
 
 const US_RESUME = `JORDAN A. RIVERA
 Boston, MA | (617) 555-0142 | jordan.rivera@example.edu | linkedin.com/in/jordanrivera | github.com/jrivera
@@ -244,6 +244,8 @@ Certifications & Achievements
 
 test('LaTeX layout: nothing on the resume is dropped', () => {
   const r = parseResume(LATEX_RESUME);
+  assert.equal(r.version, PARSER_VERSION); // the app re-reads resumes parsed by an older version
+  assert.ok(PARSER_VERSION >= 2);
   assert.equal(r.headings?.skills, 'Skills Summary');
   assert.deepEqual(r.sections, ['skills', 'education', 'experience', 'projects', 'certifications']);
   assert.equal(r.skillGroups[1].text, 'AWS (2× Certified), Docker, Git & GitHub');
