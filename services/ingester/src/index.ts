@@ -113,5 +113,8 @@ console.log(`\n${companies.length} companies, ${totalKept} student/new-grad post
 console.log(`signals: ${(skillCount / Math.max(totalKept, 1)).toFixed(1)} skills per posting on average, ${Math.round(signalMs)} ms to read them all.`);
 if (failures.length) {
   console.log(`\n${failures.length} failed:\n  ${failures.join('\n  ')}`);
-  process.exitCode = 1;
+  // One board being down is normal (renamed slug, rate limit); a quarter of them failing means something is broken.
+  // In GitHub Actions, single failures show as warnings on the run instead of failing it.
+  if (process.env.GITHUB_ACTIONS) for (const f of failures) console.log(`::warning title=Board failed::${f}`);
+  if (failures.length > companies.length / 4) process.exitCode = 1;
 }
