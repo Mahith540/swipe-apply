@@ -1,5 +1,5 @@
 // Resume upload + parsing, client side.
-// Types mirror supabase/functions/_shared/parseResume.ts (the parser runs on the server).
+// The parsed-resume type comes from supabase/functions/_shared/parseResume.ts (the parser runs on the server).
 
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
@@ -7,22 +7,8 @@ import { Platform } from 'react-native';
 import { updateProfile } from './api';
 import { isDemo, supabase } from './supabase';
 
-export interface ParsedResume {
-  version: 1;
-  name: string | null;
-  email: string | null;
-  phone: string | null;
-  location: string | null;
-  links: { label: string; url: string }[];
-  gradYear: number | null;
-  education: { school: string; degree: string | null; gpa: string | null; gradYear: number | null; expected: boolean; dates: string | null }[];
-  experience: { company: string; title: string | null; location: string | null; dates: string | null; bullets: string[] }[];
-  projects: { name: string; stack: string[]; bullets: string[] }[];
-  skills: string[];
-  skillGroups: { label: string | null; items: string[] }[];
-  sections: string[];
-  warnings: string[];
-}
+import type { ParsedResume } from '../../../../supabase/functions/_shared/parseResume.ts';
+export type { ParsedResume };
 
 export interface Resume {
   id: string;

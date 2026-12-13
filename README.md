@@ -88,7 +88,7 @@ backfill them. If the function is unreachable, the app falls back to `get_feed()
 
 ```bash
 npx supabase functions deploy feed
-node --test supabase/functions/_shared/*.test.ts services/ingester/test/*.test.ts   # 64 tests
+node --test supabase/functions/_shared/*.test.ts services/ingester/test/*.test.ts   # 66 tests
 ```
 
 ## Guided apply

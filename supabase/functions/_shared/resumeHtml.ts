@@ -1,47 +1,111 @@
 // The tailored resume as a printable page (HTML), shared by the app's PDF export and the in-form upload.
 // Kept free of app imports so it can be rendered and tested outside the app.
+//
+// The look is the classic one-page student resume most Indian (and US) students already use: serif type,
+// small-caps section rules, the organisation and dates on one line with the role in italics below. It keeps
+// every line the student wrote, in their section order; tailoring only reorders and bolds.
 
 import type { ParsedResume } from './parseResume.ts';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+const reEsc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Page margins in points (1 pt = 1/72 in): about 11 mm top and bottom, 13 mm at the sides. */
+export const PAGE_MARGINS = { top: 30, bottom: 30, left: 36, right: 36 };
+
+const DEFAULT_TITLES: Record<string, string> = {
+  summary: 'Summary',
+  skills: 'Skills',
+  education: 'Education',
+  experience: 'Experience',
+  projects: 'Projects',
+  certifications: 'Certifications',
+  leadership: 'Leadership & Activities',
+  coursework: 'Coursework',
+  publications: 'Publications',
+  other: 'Other',
+};
 
 /**
- * A plain, single-column, ATS-friendly page: real text (not images), standard headings, no tables.
- * Skills the job asks for are set in bold so a recruiter's eye lands on them.
- */
-/** Page margins in points (1 pt = 1/72 in): about 14 mm top and bottom, 15 mm at the sides. */
-export const PAGE_MARGINS = { top: 40, bottom: 40, left: 42, right: 42 };
-
-/**
- * `printerMargins`: the PDF maker applies PAGE_MARGINS itself (the iPhone/Android renderer ignores CSS page
- * margins), so the page sets none. Leave it off for a browser's print dialog, which does honour them.
+ * `printerMargins`: the PDF maker applies PAGE_MARGINS itself (the iPhone renderer ignores CSS page margins),
+ * so the page sets none. Leave it off for a browser's print dialog or Android, which honour them.
  */
 export function resumeHtml(r: ParsedResume, matched: string[], opts: { printerMargins?: boolean } = {}): string {
-  const hot = new Set(matched.map((s) => s.toLowerCase()));
-  const skill = (s: string) => (hot.has(s.toLowerCase()) ? `<b>${esc(s)}</b>` : esc(s));
-  const contact = [r.email, r.phone, r.location, ...r.links.map((l) => l.url.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, ''))].filter(Boolean).map((x) => `<span>${esc(x!)}</span>`).join(' · ');
-  const section = (title: string, body: string) => (body ? `<h2>${title}</h2>${body}` : '');
-  const bullets = (xs: string[]) => (xs.length ? `<ul>${xs.map((b) => `<li>${esc(b)}</li>`).join('')}</ul>` : '');
+  // Bold the skills this job asks for wherever they appear, in one pass so tags never nest.
+  const hotRe = matched.length
+    ? new RegExp(`(^|[^\\w.+#-])(${[...matched].sort((a, b) => b.length - a.length).map((s) => reEsc(esc(s))).join('|')})(?![\\w+#-]|\\.\\w)`, 'gi')
+    : null;
+  const hi = (s: string | null | undefined) => (s ? (hotRe ? esc(s).replace(hotRe, '$1<b>$2</b>') : esc(s)) : '');
+  // "Label: rest" items (achievements, course lines) get the label set off, as most resumes do.
+  const labelled = (s: string) => {
+    const m = s.match(/^([^:]{2,90}):\s+(.+)$/);
+    return m ? `<span class="lab">${esc(m[1])}:</span> ${hi(m[2])}` : hi(s);
+  };
+  const bullets = (xs: string[], fmt: (s: string) => string = hi) => (xs.length ? `<ul>${xs.map((b) => `<li>${fmt(b)}</li>`).join('')}</ul>` : '');
+  const row = (left: string, right: string, cls = '') =>
+    left || right ? `<div class="row ${cls}"><div class="l">${left}</div>${right ? `<div class="r">${right}</div>` : ''}</div>` : '';
 
-  const education = r.education
-    .map(
-      (e) => `<div class="row"><b>${esc(e.school || e.degree || '')}</b><span>${esc(e.dates ?? (e.gradYear ? String(e.gradYear) : ''))}</span></div>
-      ${e.school && e.degree ? `<div>${esc(e.degree)}${e.gpa ? ` · ${e.gpa.includes('%') ? 'Percentage' : 'CGPA'} ${esc(e.gpa)}` : ''}</div>` : ''}`,
-    )
+  // Header: name and profile links on the left, where-and-how-to-reach on the right.
+  const linkLabel = (l: { label: string }) => (l.label === 'Website' ? 'Portfolio' : l.label);
+  const bare = (u: string) => u.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '');
+  const profileLinks = r.links.filter((l) => l.label !== 'Website');
+  const otherLinks = r.links.filter((l) => l.label === 'Website');
+  const left = profileLinks.map((l) => `<div>${esc(linkLabel(l))}: <u>${esc(bare(l.url))}</u></div>`).join('');
+  const right = [
+    [r.location, r.phone].filter(Boolean).map((x) => esc(x!)).join(' | '),
+    r.email ? `Email: <u>${esc(r.email)}</u>` : '',
+    ...otherLinks.map((l) => `${esc(linkLabel(l))}: <u>${esc(bare(l.url))}</u>`),
+  ]
+    .filter(Boolean)
+    .map((x) => `<div>${x}</div>`)
     .join('');
-  const skills = r.skillGroups.length
-    ? r.skillGroups.map((g) => `<div>${g.label ? `<b>${esc(g.label)}:</b> ` : ''}${g.items.map(skill).join(', ')}</div>`).join('')
+
+  const body: Record<string, string> = {};
+  body.skills = r.skillGroups.length
+    ? `<div class="skills">${r.skillGroups
+        .map((g) => `<div class="sl">${g.label ? `${esc(g.label)}:` : ''}</div><div>${hi(g.text ?? g.items.join(', '))}</div>`)
+        .join('')}</div>`
     : r.skills.length
-      ? `<div>${r.skills.map(skill).join(', ')}</div>`
+      ? `<div>${hi(r.skills.join(', '))}</div>`
       : '';
-  const experience = r.experience
-    .map(
-      (e) => `<div class="row"><b>${esc(e.title ? `${e.title}, ${e.company}` : e.company)}</b><span>${esc(e.dates ?? '')}</span></div>
-      ${e.location ? `<div class="soft">${esc(e.location)}</div>` : ''}${bullets(e.bullets)}`,
-    )
+  body.education = r.education
+    .map((e) => {
+      const degree = [e.degree, e.gpa ? `${e.gpa.includes('%') ? 'Percentage' : 'CGPA'}: ${e.gpa}` : null].filter(Boolean).join('; ');
+      const dates = e.dates ?? (e.gradYear ? String(e.gradYear) : '');
+      return `<div class="entry">${row(`<span class="org">${esc(e.school || e.degree || '')}</span>`, esc(e.location ?? (e.school ? '' : dates)))}
+        ${row(e.school ? `<i>${esc(degree)}</i>` : '', e.school ? `<i>${esc(dates)}</i>` : '', 'sub')}
+        ${(e.details ?? []).map((d) => `<div class="detail">${labelled(d)}</div>`).join('')}</div>`;
+    })
     .join('');
-  const projects = r.projects
-    .map((p) => `<div class="head"><b>${esc(p.name)}</b>${p.stack.length ? ` <span class="soft">| ${p.stack.map(skill).join(', ')}</span>` : ''}</div>${bullets(p.bullets)}`)
+  body.experience = r.experience
+    .map((e) => {
+      const dates = [e.dates, e.duration].filter(Boolean).join(' ');
+      return `<div class="entry">${row(`<span class="org">${esc(e.company)}</span>`, esc(dates))}
+        ${row(e.title ? `<i>${esc(e.title)}</i>` : '', e.location ? `<i>${esc(e.location)}</i>` : '', 'sub')}
+        ${bullets(e.bullets)}</div>`;
+    })
+    .join('');
+  body.projects = r.projects
+    .map((p) => {
+      const stack = p.stackText ?? p.stack.join(', ');
+      return `<div class="entry">${row(`<span class="org">${esc(p.name)}</span>`, p.note ? `<b>${esc(p.note)}</b>` : '')}
+        ${stack ? `<div class="sub"><i>${hi(stack)}</i></div>` : ''}
+        ${bullets(p.bullets)}</div>`;
+    })
+    .join('');
+  for (const x of r.extras ?? []) {
+    body[x.section] = x.section === 'summary' ? `<p class="summary">${hi(x.items.join(' '))}</p>` : bullets(x.items, labelled);
+  }
+
+  // The student's section order; anything without a heading on their resume goes where most resumes put it.
+  const order = [...r.sections];
+  for (const k of ['summary', 'education', 'skills', 'experience', 'projects', ...(r.extras ?? []).map((x) => x.section)]) {
+    if (!order.includes(k)) order.push(k);
+  }
+  const title = (k: string) => r.headings?.[k] ?? (r.extras ?? []).find((x) => x.section === k)?.title ?? DEFAULT_TITLES[k] ?? k;
+  const sections = order
+    .filter((k, i) => body[k] && order.indexOf(k) === i)
+    .map((k) => `<section><h2>${esc(title(k))}</h2>${body[k]}</section>`)
     .join('');
 
   const m = PAGE_MARGINS;
@@ -50,23 +114,31 @@ export function resumeHtml(r: ParsedResume, matched: string[], opts: { printerMa
     @page { size: A4; margin: ${opts.printerMargins ? '0' : `${m.top}pt ${m.right}pt ${m.bottom}pt ${m.left}pt`}; }
     :root { color-scheme: light; }
     html { -webkit-text-size-adjust: 100%; background: #fff; }
-    body { font-family: -apple-system, Helvetica, Arial, sans-serif; color: #111; background: #fff; font-size: 10.5pt; line-height: 1.35; margin: 0; }
-    h1 { font-size: 20pt; margin: 0 0 2px; letter-spacing: -0.3px; }
-    h2 { font-size: 10.5pt; text-transform: uppercase; letter-spacing: 1px; border-bottom: 1px solid #111; margin: 12px 0 5px; padding-bottom: 2px; }
-    h2, .row, .head { break-after: avoid; page-break-after: avoid; }
-    .row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-top: 5px; }
-    .row b { flex: 1 1 auto; min-width: 0; }
-    .row span { flex: 0 0 auto; color: #444; white-space: nowrap; }
-    .head { margin-top: 5px; }
-    .soft, .contact { color: #444; }
-    .contact span { white-space: nowrap; }
-    ul { margin: 3px 0 0 16px; padding: 0; } li { margin: 1px 0; break-inside: avoid; page-break-inside: avoid; }
+    body { font-family: Charter, 'Bitstream Charter', 'Palatino Linotype', Palatino, Georgia, 'Times New Roman', serif;
+      color: #111; background: #fff; font-size: 9.4pt; line-height: 1.24; margin: 0; }
+    .accent, .org, h1, h2, .sl, .lab { color: #2b2f8f; }
+    header { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; }
+    header .r { text-align: right; }
+    h1 { font-size: 19pt; font-weight: 700; margin: 0 0 1px; letter-spacing: 0.2px; }
+    u { text-decoration: underline; text-underline-offset: 1.5px; text-decoration-thickness: 0.5px; }
+    h2 { font-size: 11.5pt; font-weight: 400; font-variant: small-caps; letter-spacing: 0.4px;
+      border-bottom: 0.8px solid #111; margin: 8px 0 3px; padding-bottom: 1px; break-after: avoid; page-break-after: avoid; }
+    .entry { margin-top: 3px; }
+    .row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; break-after: avoid; page-break-after: avoid; }
+    .row .l { flex: 1 1 auto; min-width: 0; }
+    .row .r { flex: 0 0 auto; white-space: nowrap; text-align: right; }
+    .org { font-weight: 700; }
+    .sub { font-size: 9pt; }
+    .detail { font-size: 8.8pt; font-style: italic; }
+    .detail .lab { font-weight: 700; color: #111; }
+    .skills { display: grid; grid-template-columns: max-content 1fr; column-gap: 14px; row-gap: 1px; }
+    .sl { font-weight: 700; }
+    ul { margin: 1px 0 0 13px; padding: 0; }
+    li { margin: 0.5px 0; padding-left: 1px; break-inside: avoid; page-break-inside: avoid; }
+    li .lab { font-weight: 700; }
+    .summary { margin: 0; }
   </style></head><body>
-    <h1>${esc(r.name ?? '')}</h1><div class="contact">${contact}</div>
-    ${section('Education', education)}
-    ${section('Skills', skills)}
-    ${section('Experience', experience)}
-    ${section('Projects', projects)}
+    <header><div class="l"><h1>${esc(r.name ?? '')}</h1>${left}</div><div class="r">${right}</div></header>
+    ${sections}
   </body></html>`;
 }
-

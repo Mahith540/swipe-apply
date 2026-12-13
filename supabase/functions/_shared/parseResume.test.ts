@@ -217,3 +217,49 @@ test('Indian layout: "Name | stack" projects, and a new title after an unpunctua
   assert.deepEqual(ps[1].stack, ['Flutter', 'Firebase']);
   assert.equal(ps[0].bullets.length, 2);
 });
+
+// The LaTeX-template layout many students use: company line then an italic title, "(6 months)" after the
+// dates, a "| GitHub" label with an award after it, bracketed stack items, and a certifications section.
+const LATEX_RESUME = `Kiran Reddy Bangalore, India | +91 90000 11111
+LinkedIn: linkedin.com/in/kiran-reddy Email: kiran@example.com
+GitHub: github.com/kiranr Portfolio: kiran.dev
+Skills Summary
+Languages: Python, Java, SQL
+Cloud & DevOps: AWS (2× Certified), Docker, Git & GitHub
+Education
+RV College of Engineering Bangalore, India
+Bachelor of Engineering – Computer Science; CGPA: 8.90/10 Expected May 2027
+Relevant Courses: Operating Systems, Computer Networks
+Experience
+Acme Labs Jan 2025 – Jun 2025 (6 months)
+Backend Intern
+• Built a Kafka consumer in Java for order events.
+Projects
+TrackIt – Bus Tracker | GitHub Smart India Hackathon 2024 Winner
+Python, FastAPI, Llama 3.1 (Groq), Docker
+• Built live bus tracking for 40 routes.
+Certifications & Achievements
+• AWS Certified Cloud Practitioner (CLF-C02): Amazon Web Services, 2026.
+• Smart India Hackathon 2024: Winner, software edition.`;
+
+test('LaTeX layout: nothing on the resume is dropped', () => {
+  const r = parseResume(LATEX_RESUME);
+  assert.equal(r.headings?.skills, 'Skills Summary');
+  assert.deepEqual(r.sections, ['skills', 'education', 'experience', 'projects', 'certifications']);
+  assert.equal(r.skillGroups[1].text, 'AWS (2× Certified), Docker, Git & GitHub');
+  const [e] = r.education;
+  assert.equal(e.school, 'RV College of Engineering');
+  assert.equal(e.location, 'Bangalore, India');
+  assert.deepEqual(e.details, ['Relevant Courses: Operating Systems, Computer Networks']);
+  const [x] = r.experience;
+  assert.deepEqual([x.company, x.title, x.dates, x.duration], ['Acme Labs', 'Backend Intern', 'Jan 2025 – Jun 2025', '(6 months)']);
+  const [p] = r.projects;
+  assert.equal(p.name, 'TrackIt – Bus Tracker');
+  assert.equal(p.note, 'Smart India Hackathon 2024 Winner');
+  assert.equal(p.stackText, 'Python, FastAPI, Llama 3.1 (Groq), Docker');
+  assert.deepEqual(r.extras, [{
+    section: 'certifications',
+    title: 'Certifications & Achievements',
+    items: ['AWS Certified Cloud Practitioner (CLF-C02): Amazon Web Services, 2026.', 'Smart India Hackathon 2024: Winner, software edition.'],
+  }]);
+});

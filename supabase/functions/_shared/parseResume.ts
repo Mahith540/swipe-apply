@@ -13,21 +13,38 @@ export interface Education {
   gradYear: number | null;
   expected: boolean;
   dates: string | null;
+  location?: string | null;
+  /** Other lines under the entry, as written: "Relevant Courses: …", "Minor in …". */
+  details?: string[];
 }
 export interface Experience {
   company: string;
   title: string | null;
   location: string | null;
   dates: string | null;
+  /** "(6 months)", as written next to the dates. */
+  duration?: string | null;
   bullets: string[];
 }
 export interface Project {
   name: string;
   stack: string[];
+  /** The stack line exactly as written, e.g. "Llama 3.1 (Groq)" keeps its brackets. */
+  stackText?: string | null;
+  /** Text after a link label on the title line, e.g. "ISF Dubai 2025 Finalist (top of 10,000+)". */
+  note?: string | null;
   bullets: string[];
 }
 export interface SkillGroup {
   label: string | null;
+  items: string[];
+  /** The line exactly as written ("AWS (2× Certified), Git & GitHub"); `items` are the canonical skills for matching. */
+  text?: string;
+}
+/** A section the parser doesn't structure (certifications, achievements, activities, summary…), kept word for word. */
+export interface ExtraSection {
+  section: string;
+  title: string;
   items: string[];
 }
 export interface ParsedResume {
@@ -44,6 +61,9 @@ export interface ParsedResume {
   skills: string[];
   skillGroups: SkillGroup[];
   sections: string[];
+  /** Each section's heading as the student wrote it, e.g. { skills: "Skills Summary" }. */
+  headings?: Record<string, string>;
+  extras?: ExtraSection[];
   warnings: string[];
 }
 
@@ -107,7 +127,8 @@ function headingOf(line: string): Section | null {
 /* ------------------------------------------------------------------ helpers */
 
 /** Drops trailing link labels like "| Live", "| GitHub", "| Demo". */
-const dropLinkLabels = (s: string) => s.replace(/\s*\|\s*(live|github|gitlab|link|demo|website|site|code|repo|source)\b.*$/i, '');
+const LINK_LABEL_RE = /\s*\|\s*(live|github|gitlab|link|demo|website|site|code|repo|source)\b(.*)$/i;
+const dropLinkLabels = (s: string) => s.replace(LINK_LABEL_RE, '');
 const clean = (s: string) => s.replace(/\s+/g, ' ').replace(/^[\s|,;–-]+|[\s|,;–-]+$/g, '').trim();
 const isBullet = (l: string) => BULLET_RE.test(l);
 const stripBullet = (l: string) => clean(l.replace(BULLET_RE, ''));
@@ -182,6 +203,19 @@ function collectBullets(lines: string[]): string[] {
   return out.filter(Boolean);
 }
 
+/** Bulleted items with wrapped lines joined back on; a non-bulleted line on its own is an item too. */
+function listItems(lines: string[]): string[] {
+  const out: string[] = [];
+  let lastWasBullet = false;
+  for (const l of lines) {
+    if (isBullet(l)) { out.push(stripBullet(l)); lastWasBullet = true; }
+    else if (lastWasBullet && out.length && /^[a-z(&,]/.test(l)) out[out.length - 1] = clean(`${out[out.length - 1]} ${l}`);
+    else if (lastWasBullet && out.length && !/[.!?)]$/.test(out[out.length - 1])) out[out.length - 1] = clean(`${out[out.length - 1]} ${l}`);
+    else { out.push(clean(l)); lastWasBullet = false; }
+  }
+  return out.filter(Boolean);
+}
+
 function splitList(s: string): string[] {
   // Split on commas/bullets/pipes/semicolons, but not inside parentheses.
   const items: string[] = [];
@@ -221,11 +255,13 @@ export function parseResume(raw: string): ParsedResume {
   // 1. Split into sections.
   const sections: Record<string, string[]> = { header: [] };
   const order: string[] = [];
+  const headings: Record<string, string> = {};
   let cur: Section = 'header';
   for (const l of lines) {
     const h = headingOf(l);
     if (h) {
       cur = h;
+      headings[cur] ??= clean(l).replace(/:$/, '');
       if (!sections[cur]) {
         sections[cur] = [];
         order.push(cur);
@@ -301,17 +337,23 @@ export function parseResume(raw: string): ParsedResume {
     if (isBullet(l)) continue;
     if (SCHOOL_RE.test(l) && !DEGREE_RE.test(l.split(SCHOOL_RE)[0] ?? '')) {
       const { rest, dates } = takeDates(l);
-      const [school] = splitLocation(rest);
-      education.push({ school, degree: null, gpa: null, gradYear: null, expected: false, dates });
+      const [school, location] = splitLocation(rest);
+      education.push({ school, degree: null, gpa: null, gradYear: null, expected: false, dates, location, details: [] });
     } else if (education.length) {
       const e = education[education.length - 1];
+      let used = false;
       if (!e.degree && DEGREE_RE.test(l)) {
         const { rest, dates } = takeDates(l.replace(GPA_RE, ' ').replace(/;\s*$/, ''));
         e.degree = clean(rest.replace(/[;,]\s*$/, ''));
         e.dates ??= dates;
+        used = true;
       }
       const g = l.match(GPA_RE);
       if (g && !e.gpa) e.gpa = `${g[2]}${g[3] ? g[3].replace(/\s/g, '') : ''}`;
+      // Anything else under the entry ("Relevant Courses: …") is kept as written. A line that is only a GPA or
+      // a graduation date isn't: those are already shown.
+      const leftover = clean(takeDates(l.replace(GPA_RE, ' ')).rest.replace(/^(expected|batch(?: of)?|class of|graduating(?: in)?)\s*:?$/i, ''));
+      if (!used && leftover.length > 2) (e.details ??= []).push(clean(l));
     } else if (DEGREE_RE.test(l)) {
       // Degree line before the school line.
       const { rest, dates } = takeDates(l);
@@ -363,14 +405,18 @@ export function parseResume(raw: string): ParsedResume {
     const known = items.filter((i) => canonicalSkill(i.replace(/\s+\d[\d.]*$/, '')) || canonicalSkill(i));
     if (p && !p.bullets.length && !p.stack.length && items.length >= 2 && known.length >= Math.ceil(items.length / 3)) {
       p.stack = items;
+      p.stackText = clean(l);
       continue;
     }
     // "CampusCart – Marketplace | React, Node.js, PostgreSQL": the name, then its stack after the bar.
-    const [head, ...tail] = dropLinkLabels(takeDates(l).rest).split(/\s+\|\s+/);
+    const titleText = takeDates(l).rest;
+    // "| GitHub ISF Dubai 2025 Finalist": the label is a link we can't carry over; the words after it are kept.
+    const note = clean(titleText.match(LINK_LABEL_RE)?.[2] ?? '') || null;
+    const [head, ...tail] = dropLinkLabels(titleText).split(/\s+\|\s+/);
     const tailItems = splitList(tail.join(', '));
     const tailKnown = tailItems.filter((i) => canonicalSkill(i));
     const stack = tailItems.length && tailKnown.length >= Math.ceil(tailItems.length / 3) ? tailItems : [];
-    projects.push({ name: clean(head), stack, bullets: [] });
+    projects.push({ name: clean(head), stack, stackText: stack.length ? clean(tail.join(' | ')) : null, note, bullets: [] });
   }
 
   // 7. Skills: the skills section first, then project stacks, then well-known skills mentioned anywhere.
@@ -380,7 +426,7 @@ export function parseResume(raw: string): ParsedResume {
     const m = body.match(/^([^:]{2,40}):\s*(.+)$/);
     const items = splitList(m ? m[2] : body).flatMap(expandItem);
     if (!items.length) continue;
-    skillGroups.push({ label: m ? clean(m[1]) : null, items });
+    skillGroups.push({ label: m ? clean(m[1]) : null, items, text: clean(m ? m[2] : body) });
   }
   const skillSet = new Map<string, string>();
   const add = (s: string) => {
@@ -391,6 +437,15 @@ export function parseResume(raw: string): ParsedResume {
   projects.forEach((p) => p.stack.flatMap(expandItem).forEach((s) => canonicalSkill(s) && add(canonicalSkill(s)!)));
   findSkills(text).forEach(add);
   const skills = [...skillSet.values()];
+
+  // 8. Sections we don't structure, kept word for word so the tailored copy loses nothing.
+  const extras: ExtraSection[] = [];
+  for (const sec of order) {
+    if (!['summary', 'certifications', 'leadership', 'coursework', 'publications', 'other'].includes(sec)) continue;
+    const ls = sections[sec] ?? [];
+    const items = sec === 'summary' ? [clean(ls.join(' '))] : listItems(ls);
+    if (items.length && items[0]) extras.push({ section: sec, title: headings[sec], items });
+  }
   if (!skills.length) warnings.push('No skills found. Add them below so we can match you to roles.');
 
   return {
@@ -407,6 +462,8 @@ export function parseResume(raw: string): ParsedResume {
     skills,
     skillGroups,
     sections: order,
+    headings,
+    extras,
     warnings,
   };
 }
@@ -425,6 +482,7 @@ function parseEntries(lines: string[]): Experience[] {
     if (!isBullet(l) && hasDates(l)) {
       flush();
       const { rest, dates } = takeDates(l);
+      const duration = l.match(DURATION_RE)?.[0] ?? null;
       const [headText, headLoc] = splitLocation(dropLinkLabels(rest));
       let location = headLoc;
       let company = headText;
@@ -453,7 +511,7 @@ function parseEntries(lines: string[]): Experience[] {
           }
         }
       }
-      out.push({ company: clean(company), title: title && clean(title), location, dates, bullets: [] });
+      out.push({ company: clean(company), title: title && clean(title), location, dates, duration, bullets: [] });
     } else {
       buf.push(l);
     }

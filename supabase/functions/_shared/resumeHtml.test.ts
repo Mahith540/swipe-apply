@@ -18,7 +18,7 @@ TrainTrack | React, Node.js
 `);
 
 test('page margins: set by the page for a browser, left to the PDF maker on iOS', () => {
-  assert.match(resumeHtml(r, []), /@page \{ size: A4; margin: 40pt 42pt 40pt 42pt; \}/);
+  assert.match(resumeHtml(r, []), /@page \{ size: A4; margin: 30pt 36pt 30pt 36pt; \}/);
   assert.match(resumeHtml(r, [], { printerMargins: true }), /@page \{ size: A4; margin: 0; \}/);
 });
 
@@ -28,14 +28,29 @@ test('always a white page, whatever the phone\'s dark mode', () => {
   assert.match(html, /background: #fff/);
 });
 
-test('contact items stay whole; links shown without https://', () => {
+test('contact: links without https://, location and phone together', () => {
   const html = resumeHtml(r, []);
-  assert.match(html, /<span>github\.com\/asha-rao<\/span>/);
-  assert.match(html, /<span>Pune, Maharashtra<\/span>/);
+  assert.match(html, /GitHub: <u>github\.com\/asha-rao<\/u>/);
+  assert.match(html, /Pune, Maharashtra \| \+91 90000 00000/);
 });
 
-test('project stack sits after the name and asked-for skills are bold', () => {
-  assert.match(resumeHtml(r, ['React']), /<b>TrainTrack<\/b> <span class="soft">\| <b>React<\/b>, Node\.js<\/span>/);
+test('project: name, then its stack, with asked-for skills bold (not inside longer words)', () => {
+  const html = resumeHtml(r, ['React', 'Java']);
+  assert.match(html, /<span class="org">TrainTrack<\/span>/);
+  assert.match(html, /<i><b>React<\/b>, Node\.js<\/i>/);
+  assert.doesNotMatch(resumeHtml({ ...r, skills: ['JavaScript'], skillGroups: [] }, ['Java']), /<b>Java<\/b>Script/);
+});
+
+test('sections follow the student\'s order and headings; extra sections are kept', () => {
+  const html = resumeHtml({
+    ...r,
+    sections: ['projects', 'education', 'certifications'],
+    headings: { projects: 'Things I Built', education: 'Education' },
+    extras: [{ section: 'certifications', title: 'Awards', items: ['Hackathon: Winner, 2025'] }],
+  }, []);
+  const at = (s: string) => html.indexOf(`<h2>${s}</h2>`);
+  assert.ok(at('Things I Built') >= 0 && at('Things I Built') < at('Education') && at('Education') < at('Awards'));
+  assert.match(html, /<span class="lab">Hackathon:<\/span> Winner, 2025/);
 });
 
 test('text is escaped', () => {
