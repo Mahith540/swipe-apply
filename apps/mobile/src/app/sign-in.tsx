@@ -10,7 +10,10 @@ import { Misprint, Mono, MonoBold, Serif } from '../design/type';
 import { useAuth } from '../lib/auth';
 import { isDemo, supabase } from '../lib/supabase';
 
-/** Passwordless sign-in: email → 6-digit code, on a poster. */
+const MIN_CODE = 6;
+const MAX_CODE = 10;
+
+/** Passwordless sign-in: email → one-time code, on a poster. */
 export default function SignIn() {
   const p = usePaper();
   const { session } = useAuth();
@@ -36,7 +39,12 @@ export default function SignIn() {
 
   const sendCode = () =>
     run(async () => {
-      const { error } = await supabase!.auth.signInWithOtp({ email: email.trim() });
+      const { error } = await supabase!.auth.signInWithOtp({
+        email: email.trim(),
+        // The email is built around the code, but if a template still sends a link, it should come back to
+        // this same web app (and port) instead of Supabase's default Site URL. Must be in Auth → Redirect URLs.
+        options: Platform.OS === 'web' ? { emailRedirectTo: window.location.origin } : undefined,
+      });
       if (error) throw error;
       setStep('code');
     });
@@ -91,13 +99,15 @@ export default function SignIn() {
                   <TextInput
                     key="code"
                     style={[styles.input, styles.code, { color: p.ink }]}
-                    placeholder="000000"
+                    placeholder="00000000"
                     placeholderTextColor={alpha(p.ink, 0.25)}
                     keyboardType="number-pad"
                     autoComplete="one-time-code"
-                    maxLength={6}
+                    // Supabase codes are 6–10 digits depending on the project's "Email OTP length" (ours: 8).
+                    // Digits only, so a pasted "1234 5678" still works.
+                    maxLength={MAX_CODE}
                     value={code}
-                    onChangeText={setCode}
+                    onChangeText={(t) => setCode(t.replace(/\D/g, '').slice(0, MAX_CODE))}
                     onSubmitEditing={verify}
                     autoFocus
                   />
@@ -111,7 +121,7 @@ export default function SignIn() {
                   label={step === 'email' ? 'Send my code' : 'Let me in'}
                   sub={step === 'email' ? 'no password, ever' : 'check your inbox'}
                   busy={busy}
-                  disabled={step === 'email' ? !email.includes('@') : code.length < 6}
+                  disabled={step === 'email' ? !email.includes('@') : code.length < MIN_CODE}
                   onPress={step === 'email' ? sendCode : verify}
                 />
               </View>
@@ -137,5 +147,5 @@ const styles = StyleSheet.create({
   ticket: { borderRadius: 24, padding: 22, transform: [{ rotate: '-1.5deg' }] },
   field: { borderWidth: 2, borderRadius: 18, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 4 },
   input: { fontFamily: font.displaySemi, fontSize: 22, paddingVertical: 8 },
-  code: { fontFamily: font.monoBold, fontSize: 30, letterSpacing: 10 },
+  code: { fontFamily: font.monoBold, fontSize: 30, letterSpacing: 6 }, // fits 10 digits on a small phone
 });
