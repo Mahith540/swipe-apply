@@ -1,7 +1,10 @@
 // Decides whether a posting is for students / new grads, and which grad years it targets.
 
 import { jobCountries } from '../../../supabase/functions/_shared/match.ts';
+import { FRESHER_TEXT, requiredYears } from '../../../supabase/functions/_shared/experience.ts';
 import type { RawJob } from './sources.ts';
+
+export { requiredYears };
 
 export type Level = 'internship' | 'new_grad';
 
@@ -11,9 +14,8 @@ const NEW_GRAD =
   /\b(new grad(uate)?|recent grad(uate)?|university grad(uate)?|graduate (program|scheme|engineer|analyst|trainee)|early career|entry[- ]level|campus (hire|hiring|recruit\w*)|junior|freshers?|trainee|associate (software|engineer|developer|data|product|analyst|sde)|associate software development engineer)\b|\b(engineer|developer|analyst|scientist|sde|software development engineer)\s*[-–]?\s*(i|1)\b/i;
 const SENIOR =
   /\b(senior|sr\.?|staff|principal|lead|manager|director|head|vp|avp|agm|dgm|deputy|architect|ii|iii|iv|2|3)\b/i;
-// Indian postings often mark entry-level roles only in the text: "0-2 years", "freshers welcome", "2026 batch".
-const FRESHER_TEXT =
-  /\bfreshers?\b|\b0\s*(?:-|–|to)\s*[12]\s*\+?\s*(?:years?|yrs?)\b|\b20\d{2}\s*(?:batch|pass[- ]?outs?|graduates)\b|\b(?:batch|year of passing|yop)\s*(?:of|:|-)?\s*20\d{2}\b/i;
+// Indian postings often mark entry-level roles only in the text: "0-2 years", "freshers welcome", "2026 batch"
+// (FRESHER_TEXT, shared with the app's experience label).
 
 export function classifyLevel(job: RawJob): Level | null {
   const title = job.title.replace(/_/g, ' '); // "IN_RBAI_Senior Process Engineer"
@@ -28,45 +30,6 @@ export function classifyLevel(job: RawJob): Level | null {
   if (NEW_GRAD.test(title) || /\bentry[- ]level\b/i.test(type)) return 'new_grad';
   if (FRESHER_TEXT.test(text)) return 'new_grad';
   return null;
-}
-
-const Y = String.raw`(?:years?|yrs?)`;
-const DASH = String.raw`\s*(?:-|–|—|to)\s*`;
-// "3-7 years", "0 months – 5 years", "1 + years", "5+ yrs", "minimum 3 years", "at least 2 years", "2 years of experience".
-const YEARS_RE = new RegExp(
-  [
-    String.raw`\b(\d{1,2})(?:\.\d)?\s*(?:months?|\+|plus)?${DASH}\d{1,2}(?:\.\d)?\s*\+?\s*${Y}`,
-    String.raw`\b(\d{1,2})\s*\+\s*${Y}`,
-    String.raw`\b(?:minimum|min\.?|at\s*least|atleast)\s*(?:of\s*)?(\d{1,2})\s*\+?\s*${Y}`,
-    String.raw`\b(\d{1,2})\s*${Y}\b`,
-  ].join('|'),
-  'gi',
-);
-const ABOUT_WORK = /experien|\bexp\b|\bwork|industry|hands[- ]on|professional|relevant|articleship|\bin\s+(?:a|an|the)?\s*\w+/i;
-
-/**
- * The fewest years of work the posting asks for, or null when it asks for none. Only counts a number that sits
- * next to words about work ("experience", "in product analytics", "relevant") or stands alone on its line
- * under an Experience heading ("5-7 Years"); company ages ("founded 25 years ago") and counts over 15 are ignored.
- */
-export function requiredYears(text: string): number | null {
-  let min: number | null = null;
-  for (const m of text.matchAll(YEARS_RE)) {
-    const n = Number(m[1] ?? m[2] ?? m[3] ?? m[4]);
-    if (!(n <= 15)) continue;
-    const i = m.index!;
-    const lineStart = text.lastIndexOf('\n', i) + 1;
-    const lineEnd = text.indexOf('\n', i + m[0].length);
-    const line = text.slice(lineStart, lineEnd < 0 ? undefined : lineEnd);
-    const near = text.slice(Math.max(lineStart, i - 40), i + m[0].length + 50);
-    const alone = line.replace(/^[\s•*\-–:]+|[\s.:]+$/g, '').length <= m[0].length + 2;
-    if (/\b(ago|old|since|founded|legacy|history|warranty)\b/i.test(near)) continue;
-    if (!alone && !ABOUT_WORK.test(near.slice(near.indexOf(m[0]) - 0))) {
-      if (!/experien|\bexp\b/i.test(near)) continue;
-    }
-    min = min === null ? n : Math.min(min, n);
-  }
-  return min;
 }
 
 // Pulls graduation years from the posting: "graduating between Dec 2026 and Jun 2027", "2026 batch",

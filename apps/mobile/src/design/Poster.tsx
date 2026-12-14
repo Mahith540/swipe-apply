@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { fitLabel, type Fit } from '../lib/fit';
 import type { Job } from '../lib/types';
+import { experienceLabel } from '../../../../supabase/functions/_shared/experience.ts';
 import { alpha, Motif } from './Motif';
 import { ago, hash, inkFor, motifFor, pay, ticketNo, usePaper } from './tokens';
 import { Body, Display, Mono, MonoBold, Misprint, Serif } from './type';
@@ -111,7 +112,7 @@ export function Poster({
               ['Where', where ?? '—'],
               ['Pay', money ?? 'Not listed'],
               ['Class of', job.grad_years.length ? job.grad_years.join(' · ') : 'Any'],
-              ['Via', job.ats],
+              ['Experience', experienceLabel(job.description)],
             ]
           ).map(([label, value], k) => (
             <Fact key={label} label={label} value={value} fg={fg} faint={faint} right={k % 2 === 1} bottom={k >= 2} />
