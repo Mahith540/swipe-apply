@@ -13,6 +13,7 @@ import { fitLabel, scoreJob, type Fit } from '../../lib/fit';
 import { success } from '../../lib/haptics';
 import { useSeeker } from '../../lib/useSeeker';
 import type { Job } from '../../lib/types';
+import { experienceLabel } from '../../../../../supabase/functions/_shared/experience.ts';
 
 /** The full posting: poster header, then the copy set like an article. */
 export default function JobDetails() {
@@ -48,11 +49,11 @@ export default function JobDetails() {
 
   const facts: [string, string][] = [
     ['Level', LEVEL[job.level]],
+    ['Experience', experienceLabel(job.description)],
     ['Where', job.location ?? (job.remote ? 'Remote' : '—')],
     ['Pay', money ?? 'Not listed'],
     ['Class of', job.grad_years.length ? job.grad_years.join(' · ') : 'Any'],
     ['Posted', ago(job.posted_at) ?? '—'],
-    ['Via', job.ats],
   ];
 
   return (
