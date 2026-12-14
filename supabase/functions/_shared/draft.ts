@@ -1,4 +1,4 @@
-// Drafting a form's open questions ("Why Razorpay?", "Tell us about a project you're proud of") with Claude.
+// Drafting a form's open questions ("Why Razorpay?", "Tell us about a project you're proud of") with an LLM (Groq's free tier or Claude).
 // This file builds the prompt; the draft-answer function sends it. The rules that matter: every claim about the
 // student comes from their resume, every claim about the company from the job post, and the answer reads like a
 // person wrote it for this one company. The student always reviews and edits the draft before it goes anywhere.
@@ -12,6 +12,7 @@ export function resumeText(r: ParsedResume): string {
   const out: string[] = [];
   if (r.name) out.push(`Name: ${r.name}`);
   if (r.location) out.push(`Location: ${r.location}`);
+  if (r.links.length) out.push(`Links: ${r.links.map((l) => `${l.label} ${l.url}`).join(' · ')}`);
   for (const k of r.sections.length ? r.sections : ['education', 'skills', 'experience', 'projects']) {
     const title = r.headings?.[k] ?? k[0].toUpperCase() + k.slice(1);
     const lines: string[] = [];
@@ -50,6 +51,7 @@ How to write it:
 - Answer the exact question asked. If it asks why this company, the answer must be about this company and this team: connect what the job post says they build, the problems the team owns, or the tools they use, to specific things the student has done. If it asks about a project or a hard problem, pick the one project or experience from the resume that fits best and tell it concretely: what it was, what the student did, what was hard, what happened.
 - Use specifics: name the student's real projects, internships, results and numbers from the resume. One or two strong, specific points beat a list.
 - Facts about the student come only from the resume. Facts about the company come only from the job post. Never invent experience, numbers, products, values, news or people. If the post says little about the company, talk about the role and the team's work instead of guessing about the company.
+- When the question asks for links, use only URLs from the resume's Links line, written out in full; never make up a URL.
 - Avoid stock phrases: "I am passionate about", "I would love to", "I am excited/thrilled", "align with my values", "fast-paced environment", "make an impact", "leverage", "cutting-edge". No flattery of the company.
 - Length: follow any limit in the question. Otherwise 90 to 150 words for "why us" questions and 120 to 200 words for questions about a project or a problem. One or two short paragraphs.
 - Output only the answer text: no title, greeting, sign-off, quotation marks, notes to the student or placeholders.`;
@@ -83,4 +85,5 @@ export function draftPrompt(job: DraftJob, resume: ParsedResume, question: strin
 export const isDraftable = (q: { kind: string; label: string; source?: string; value?: string | null }) =>
   q.kind === 'textarea' &&
   (q.source === 'you' || q.source === 'draft') &&
-  !/\b(salary|ctc|compensation|stipend|notice period|address|cover letter)\b/i.test(q.label);
+  !/\b(salary|ctc|compensation|stipend|notice period|address|cover letter)\b/i.test(q.label) &&
+  !/(years?|yrs)[^?]{0,25}experi|experi\w*[^?]{0,30}\b(years?|yrs)\b/i.test(q.label);

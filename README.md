@@ -88,7 +88,7 @@ backfill them. If the function is unreachable, the app falls back to `get_feed()
 
 ```bash
 npx supabase functions deploy feed
-node --test supabase/functions/_shared/*.test.ts services/ingester/test/*.test.ts   # 81 tests
+node --test supabase/functions/_shared/*.test.ts services/ingester/test/*.test.ts   # 85 tests
 ```
 
 ## Guided apply
@@ -150,6 +150,22 @@ type-ahead boxes, multi choices are checkboxes. Ashby's own "Autofill from resum
 
 Demographic questions are never answered or remembered, even when a form makes one required (Meesho's
 Lever form does): the student answers those on the form each time.
+
+### Open questions, drafted for each job
+
+"What excites you about Fam?", "Tell us about a project you're proud of": the `draft-answer` function writes a
+draft from the student's own resume and the job post (`_shared/draft.ts`), saved in `answer_drafts` and capped at
+40 a day per student. The student reads and edits it before anything is filled in.
+
+- Writer: Groq's free tier when the `GROQ_API_KEY` secret is set (`_shared/groq.ts` tries several models in turn,
+  since free limits are per model; `GROQ_MODEL` puts one first), otherwise Claude with `ANTHROPIC_API_KEY`.
+- Current CTC, and years of experience as a range ("1-4"), come from the resume; expected CTC and relocation are
+  asked once and remembered.
+
+```bash
+npx supabase secrets set GROQ_API_KEY=...   # or Dashboard → Edge Functions → Secrets
+npx supabase functions deploy draft-answer
+```
 
 ## Ingest jobs
 

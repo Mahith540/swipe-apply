@@ -37,6 +37,33 @@ export const BANK_KEYS = ['start_date', 'notice_period', 'expected_pay', 'curren
 
 const first = (name: string) => name.split(/\s+/)[0];
 const last = (name: string) => name.split(/\s+/).slice(1).join(' ');
+/** Months of work on the resume: "(6 months)" next to the dates, else the dates themselves ("Aug 2025 – Jan 2026"). */
+export function experienceMonths(r: ParsedResume, now = new Date()): number {
+  const MON = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ');
+  const at = (s: string) => {
+    if (/present|current|now|till date/i.test(s)) return now.getFullYear() * 12 + now.getMonth();
+    const m = s.match(/([a-z]{3})[a-z]*\.?\s*'?(\d{2,4})/i) ?? s.match(/(\d{1,2})\/(\d{4})/);
+    if (!m) return null;
+    const mon = /\d/.test(m[1]) ? Number(m[1]) - 1 : MON.indexOf(m[1].toLowerCase());
+    const y = Number(m[2].length === 2 ? `20${m[2]}` : m[2]);
+    return mon < 0 ? null : y * 12 + mon;
+  };
+  let total = 0;
+  for (const e of r.experience) {
+    const d = e.duration?.match(/(\d+)\s*(year|yr|month|mo)/i);
+    if (d) { total += Number(d[1]) * (/^y/i.test(d[2]) ? 12 : 1); continue; }
+    const [from, to] = (e.dates ?? '').split(/\s*(?:–|—|-|to)\s*/);
+    const a = from ? at(from) : null, b = to ? at(to) : null;
+    if (a != null && b != null && b >= a) total += b - a + 1;
+  }
+  return total;
+}
+const experienceText = (r: ParsedResume) => {
+  const m = experienceMonths(r);
+  return m === 0 ? '0 (fresher)' : m < 12 ? `${m} months (internships)` : `${Math.round((m / 12) * 10) / 10} years`;
+};
+const working = (r: ParsedResume) => r.experience.some((e) => /present|current|till date/i.test(e.dates ?? ''));
+
 const link = (r: ParsedResume | null, re: RegExp) => r?.links.find((l) => re.test(l.label) || re.test(l.url))?.url ?? null;
 const withScheme = (u: string | null) => (u && !/^https?:\/\//i.test(u) ? `https://${u}` : u);
 
@@ -95,6 +122,12 @@ export function answerSheet(
     },
     { key: 'start_date', label: 'Earliest start date', value: bank.start_date ?? null, group: 'work', editable: true, hint: 'e.g. “Jan 2027” or “Immediately”' },
     { key: 'notice_period', label: 'Notice period', value: bank.notice_period ?? null, group: 'work', editable: true, hint: 'Students usually: “None, I’m a student”' },
+    {
+      key: 'current_pay', label: 'Current CTC', group: 'work', editable: true,
+      value: bank.current_pay ?? (resume && !working(resume) ? '0 (student)' : null),
+      hint: bank.current_pay ? undefined : 'You have no current job on your resume, so: 0 (student)',
+    },
+    { key: 'experience_years', label: 'Work experience', value: resume ? experienceText(resume) : null, group: 'work', hint: 'Added up from the dates on your resume' },
     { key: 'expected_pay', label: 'Expected stipend / CTC', value: bank.expected_pay ?? null, group: 'work', editable: true, hint: 'e.g. “₹40,000/month” or “As per company norms”' },
   ];
 

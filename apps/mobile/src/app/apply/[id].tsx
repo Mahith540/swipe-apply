@@ -76,6 +76,8 @@ export default function GuidedApply() {
   const [form, setForm] = useState<{ url: string; script: string } | null>(null);
   /** Claude's drafts for the form's open questions, by question key: text, or 'busy' while it writes. */
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  // Why a draft couldn't be written (out of credits, daily limit…), shown on its row instead of a silent blank.
+  const [draftErrors, setDraftErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
     let alive = true;
@@ -147,7 +149,10 @@ export default function GuidedApply() {
     for (const i of todo) {
       draftAnswer(jobId, i.label)
         .then((text) => setDrafts((d) => ({ ...d, [i.saveKey!]: text ?? '' })))
-        .catch(() => setDrafts((d) => ({ ...d, [i.saveKey!]: '' }))); // no draft: the student writes it
+        .catch((e) => {
+          setDraftErrors((x) => ({ ...x, [i.saveKey!]: (e as Error).message }));
+          setDrafts((d) => ({ ...d, [i.saveKey!]: '' })); // no draft: the student writes it
+        });
     }
   }, [jobId, parsed, toDraft]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -168,10 +173,11 @@ export default function GuidedApply() {
     if (!jobId || !item.saveKey) return;
     const key = item.saveKey;
     setDrafts((d) => ({ ...d, [key]: BUSY }));
+    setDraftErrors(({ [key]: _, ...rest }) => rest);
     draftAnswer(jobId, item.label, true)
       .then((text) => setDrafts((d) => ({ ...d, [key]: text ?? '' })))
       .catch((e) => {
-        setError((e as Error).message);
+        setDraftErrors((x) => ({ ...x, [key]: (e as Error).message }));
         setDrafts((d) => ({ ...d, [key]: '' }));
       });
   };
@@ -360,7 +366,7 @@ export default function GuidedApply() {
                 : 'Everything a standard form asks. Tap to copy.'
           }
         >
-          {plan && <PlanList items={plan} onSave={savePlanAnswer} writing={writing} onRedraft={redraft} />}
+          {plan && <PlanList items={plan} onSave={savePlanAnswer} writing={writing} draftErrors={draftErrors} onRedraft={redraft} />}
           {!plan && GROUPS.map((g) => {
             const rows = sheet.filter((a) => a.group === g.key && (a.value != null || a.editable || g.key !== 'links'));
             if (!rows.length) return null;
@@ -451,14 +457,14 @@ export default function GuidedApply() {
 }
 
 /** Each question on their form and what goes in it. Unanswered ones get an input right here. */
-function PlanList({ items, onSave, writing, onRedraft }: { items: FillItem[]; onSave: (key: string, value: string) => void; writing: Set<string>; onRedraft: (item: FillItem) => void }) {
+function PlanList({ items, onSave, writing, draftErrors, onRedraft }: { items: FillItem[]; onSave: (key: string, value: string) => void; writing: Set<string>; draftErrors?: Record<string, string>; onRedraft: (item: FillItem) => void }) {
   const p = usePaper();
   const shown = items.filter((i) => i.source !== 'voluntary');
   const optional = items.length - shown.length;
   return (
     <View>
       {shown.map((i) => (
-        <PlanRow key={`${i.name}:${i.value ?? ''}`} item={i} onSave={onSave} writing={!!i.saveKey && writing.has(i.saveKey)} onRedraft={onRedraft} />
+        <PlanRow key={`${i.name}:${i.value ?? ''}`} item={i} onSave={onSave} writing={!!i.saveKey && writing.has(i.saveKey)} failed={i.saveKey ? draftErrors?.[i.saveKey] : undefined} onRedraft={onRedraft} />
       ))}
       {optional > 0 && (
         <Mono color={p.inkSoft} style={{ textTransform: 'none', marginTop: 10 }}>
@@ -469,7 +475,7 @@ function PlanList({ items, onSave, writing, onRedraft }: { items: FillItem[]; on
   );
 }
 
-function PlanRow({ item, onSave, writing, onRedraft }: { item: FillItem; onSave: (key: string, value: string) => void; writing: boolean; onRedraft: (item: FillItem) => void }) {
+function PlanRow({ item, onSave, writing, failed, onRedraft }: { item: FillItem; onSave: (key: string, value: string) => void; writing: boolean; failed?: string; onRedraft: (item: FillItem) => void }) {
   const p = usePaper();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(item.value ?? '');
@@ -521,6 +527,13 @@ function PlanRow({ item, onSave, writing, onRedraft }: { item: FillItem; onSave:
           {tag}
           {canEdit && !typing ? ' · hold to change' : ''}
         </Mono>
+        {failed && item.value == null && (
+          <Pressable onPress={() => onRedraft(item)} hitSlop={8} style={{ marginTop: 4, alignSelf: 'flex-start' }}>
+            <Mono color={p.inkSoft} style={{ textTransform: 'none' }}>
+              Couldn’t write a draft: {failed} <Mono color={p.ink} style={{ textTransform: 'none', textDecorationLine: 'underline' }}>try again</Mono>
+            </Mono>
+          </Pressable>
+        )}
         {item.source === 'written' && !typing && (
           <Pressable onPress={() => onRedraft(item)} hitSlop={8} style={{ marginTop: 4, alignSelf: 'flex-start' }}>
             <Mono color={p.ink} style={{ fontSize: 9, textTransform: 'none', textDecorationLine: 'underline' }}>write another draft</Mono>
