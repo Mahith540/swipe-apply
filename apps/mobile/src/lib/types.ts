@@ -51,6 +51,8 @@ export interface Profile {
   /** Legacy (US-only onboarding). */
   work_authorization: WorkAuth | null;
   onboarded_at: string | null;
+  /** Streams they want ("backend", "data"…, or "resume" = match my resume). Empty = no preference. */
+  streams: string[];
 }
 
 /** Legacy (US-only onboarding). */

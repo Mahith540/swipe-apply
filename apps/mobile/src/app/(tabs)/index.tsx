@@ -21,7 +21,7 @@ import { Poster } from '../../design/Poster';
 import { DAILY_LIMIT, ink, inkFor, usePaper } from '../../design/tokens';
 import { Display, Mono, MonoBold, Serif } from '../../design/type';
 import { fetchApplications, fetchFeed, recordSwipe } from '../../lib/api';
-import { scoreJob, type Fit, type Seeker } from '../../lib/fit';
+import { scoreJob, streamFit, wantedStreams, type Fit, type Seeker } from '../../lib/fit';
 import { isDemo } from '../../lib/supabase';
 import { useFits, useSeeker } from '../../lib/useSeeker';
 import type { Job, SwipeDir } from '../../lib/types';
@@ -204,8 +204,10 @@ function Header({ sent, left, byFit }: { sent: number; left: number; byFit: bool
   );
 }
 
-/** Best fit first; keeps the feed's order (newest first) among equal scores. */
+/** Only the student's streams, best fit first; keeps the feed's order (newest first) among equal scores. */
 function byFit(jobs: Job[], seeker: Seeker | null | undefined): Job[] {
+  const wanted = seeker ? wantedStreams(seeker.streams, seeker.skills) : [];
+  if (wanted.length) jobs = jobs.filter((j) => streamFit(j, wanted).kind !== 'out');
   if (!seeker?.skills.length) return jobs;
   return jobs
     .map((j, i) => ({ j, i, s: scoreJob(j, seeker).score ?? 0 }))

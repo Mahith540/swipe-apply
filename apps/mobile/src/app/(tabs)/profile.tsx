@@ -1,3 +1,4 @@
+import { streamLabel } from '../../lib/fit';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
@@ -130,7 +131,7 @@ export default function You() {
           <View style={{ flex: 1 }}>
             <Display size={22} style={{ letterSpacing: -0.5 }}>Edit setup</Display>
             <Serif size={17} color={p.inkSoft}>
-              {[me.locations?.length ? me.locations.join(', ') : 'Anywhere', me.work_countries?.length ? `can work in ${me.work_countries.join(', ')}` : 'work countries not set'].join(' · ')}
+              {[me.streams?.length ? me.streams.map(streamLabel).join(', ') : 'All streams', me.locations?.length ? me.locations.join(', ') : 'Anywhere', me.work_countries?.length ? `can work in ${me.work_countries.join(', ')}` : 'work countries not set'].join(' · ')}
             </Serif>
           </View>
           <Display size={24}>→</Display>

@@ -27,6 +27,7 @@ export function useSeeker() {
             workCountries: p.work_countries ?? [],
             openAbroad: p.open_abroad,
             needsSponsorship: p.needs_sponsorship,
+            streams: p.streams ?? [],
             degrees: r?.parsed?.education.map((e) => e.degree ?? '').filter(Boolean) ?? [],
           });
         })

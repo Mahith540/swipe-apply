@@ -120,7 +120,7 @@ backfill them. If the function is unreachable, the app falls back to `get_feed()
 
 ```bash
 npx supabase functions deploy feed
-node --test supabase/functions/_shared/*.test.ts services/ingester/test/*.test.ts   # 87 tests
+node --test supabase/functions/_shared/*.test.ts services/ingester/test/*.test.ts   # 91 tests
 ```
 
 ## Guided apply
@@ -198,6 +198,13 @@ draft from the student's own resume and the job post (`_shared/draft.ts`), saved
 npx supabase secrets set GROQ_API_KEY=...   # or Dashboard → Edge Functions → Secrets
 npx supabase functions deploy draft-answer
 ```
+
+## Streams
+
+Setup asks what the student wants to work on: Backend, Frontend, Full-stack, Mobile, Data & Analytics, AI / ML,
+DevOps & Cloud, QA & Testing, Security, or non-tech streams; or **Match my resume**, which reads streams from their
+skills. `_shared/streams.ts` sorts each job into streams by its title (a plain "SDE I" fits any tech stream), and the
+deck leaves out jobs clearly in other streams (`rank.ts`). Picking none shows everything.
 
 ## Ingest jobs
 
