@@ -12,7 +12,7 @@ const demo = {
   profile: {
     id: 'demo', full_name: 'Demo Student', grad_year: 2027, job_levels: ['internship', 'new_grad'], remote_ok: true,
     skills: ['Python', 'JavaScript', 'TypeScript', 'React', 'Node.js', 'SQL', 'Git', 'AWS'],
-    locations: [], work_countries: [], open_abroad: null, needs_sponsorship: null, work_authorization: null, onboarded_at: null,
+    locations: [], work_countries: [], open_abroad: null, needs_sponsorship: null, work_authorization: null, onboarded_at: null, streams: [],
   } as Profile,
   answers: new Map<string, string>(),
   restored: false,

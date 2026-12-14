@@ -3,6 +3,7 @@
 // Shared by the app (cards) and, later, the server (ranking the feed).
 
 import { findSkills } from './skills.ts';
+import { SOFTWARE, streamFit, streamLabel, wantedStreams } from './streams.ts';
 
 export interface Seeker {
   skills: string[];
@@ -18,6 +19,8 @@ export interface Seeker {
   openAbroad?: boolean | null;
   /** Legacy, US-only onboarding: needs visa sponsorship. Used only when workCountries is empty. */
   needsSponsorship?: boolean | null;
+  /** Streams picked in setup ("backend", "data"…, or "resume" = match my resume). Empty/missing = no preference. */
+  streams?: string[];
 }
 
 export interface JobLike {
@@ -252,7 +255,9 @@ export function scoreJob(job: JobLike & { company_name?: string }, me: Seeker): 
 
   const technical = me.skills.filter((s) => PROGRAMMING.has(s.toLowerCase())).length >= 2;
   const track = sig.track;
-  const offTrack = technical && !!track;
+  // Streams the student picked replace the old "not engineering" guess.
+  const stream = streamFit(job, wantedStreams(me.streams, me.skills));
+  const offTrack = technical && !!track && !me.streams?.length;
 
   const wantsCities = me.locations?.length ? me.locations : null;
   const inCity = wantsCities && job.location ? wantsCities.find((c) => cityMatches(c, job.location!)) : undefined;
@@ -269,6 +274,8 @@ export function scoreJob(job: JobLike & { company_name?: string }, me: Seeker): 
   const visaUnknown = abroad && !notOpen && !sig.noSponsor && !sig.sponsors;
 
   const reasons: Reason[] = [];
+  if (stream.kind === 'in' && stream.stream !== SOFTWARE) reasons.push({ ok: true, text: `Your stream: ${streamLabel(stream.stream)}` });
+  if (stream.kind === 'out') reasons.push({ ok: false, text: `${streamLabel(stream.stream)}: outside your streams` });
   if (matched.length) reasons.push({ ok: true, text: `You have ${listOf(matched)}` });
   if (gradOk) reasons.push({ ok: true, text: `Hiring the class of ${me.gradYear}` });
   if (gradKnown && !gradOk) reasons.push({ ok: false, text: `Wants class of ${job.grad_years.join(' / ')}` });
@@ -299,6 +306,8 @@ export function scoreJob(job: JobLike & { company_name?: string }, me: Seeker): 
   if (gradKnown) score += gradOk ? 7 : -25;
   if (needsPhd && !hasPhd) score -= 30;
   if (offTrack) score -= 15;
+  if (stream.kind === 'in') score += stream.stream === SOFTWARE ? 3 : 7;
+  if (stream.kind === 'out') score -= 25;
   if (noSponsor) score -= 30;
   if (notOpen) score -= 45; // they said they won't move abroad: keep it near the bottom of the pile
   if (visaUnknown) score -= 14;

@@ -1,8 +1,9 @@
-// Orders a pool of jobs into a pile: best fit first, nudged toward fresh postings,
+// Orders a pool of jobs into a pile: only the student's streams, best fit first, nudged toward fresh postings,
 // and spread across companies so one big employer can't fill the whole pile.
 // Pure TS, shared by the `feed` edge function and the tests.
 
 import { scoreJob, type Fit, type JobLike, type Seeker } from './match.ts';
+import { streamFit, wantedStreams } from './streams.ts';
 
 export interface RankableJob extends JobLike {
   id: string;
@@ -36,7 +37,9 @@ export function rankJobs<J extends RankableJob>(jobs: J[], me: Seeker, opts: { l
   const now = opts.now ?? Date.now();
   const limit = opts.limit ?? 30;
 
-  const pool = jobs.map((job) => {
+  // Jobs clearly in streams the student didn't pick never reach the pile.
+  const wanted = wantedStreams(me.streams, me.skills);
+  const pool = jobs.filter((job) => streamFit(job, wanted).kind !== 'out').map((job) => {
     const fit = scoreJob(job, me);
     // No resume yet → every job is 50, so the pile is simply newest first (still spread across companies).
     const base = (fit.score ?? 50) + freshness(job.posted_at, now);

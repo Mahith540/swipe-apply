@@ -53,7 +53,7 @@ Deno.serve(async (req) => {
 
   const started = Date.now();
   const [profileRes, resumeRes, poolRes] = await Promise.all([
-    supabase.from('profiles').select('skills, grad_year, remote_ok, locations, work_countries, open_abroad, needs_sponsorship').single(),
+    supabase.from('profiles').select('skills, grad_year, remote_ok, locations, work_countries, open_abroad, needs_sponsorship, streams').single(),
     supabase.from('resumes').select('parsed').eq('is_primary', true).maybeSingle(),
     supabase.rpc('feed_candidates', { p_limit: POOL }),
   ]);
@@ -69,6 +69,7 @@ Deno.serve(async (req) => {
     workCountries: pr.work_countries ?? [],
     openAbroad: pr.open_abroad,
     needsSponsorship: pr.needs_sponsorship,
+    streams: pr.streams ?? [],
     degrees: ((resumeRes.data?.parsed?.education ?? []) as { degree: string | null }[]).map((e) => e.degree ?? '').filter(Boolean),
   };
 

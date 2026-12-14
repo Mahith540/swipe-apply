@@ -26,10 +26,10 @@ import { completeOnboarding, fetchAnswers, fetchProfile, saveAnswers } from '../
 import { success, tick } from '../lib/haptics';
 import { fetchResume, type Resume } from '../lib/resume';
 import { isDemo } from '../lib/supabase';
-import { WORK_COUNTRIES } from '../lib/fit';
+import { RESUME, resumeStreams, STREAMS, streamLabel, WORK_COUNTRIES } from '../lib/fit';
 import type { Job, JobLevel, SwipeDir } from '../lib/types';
 
-const STEPS = ['swipe', 'hunt', 'where', 'papers', 'resume', 'ready'] as const;
+const STEPS = ['swipe', 'hunt', 'work', 'where', 'papers', 'resume', 'ready'] as const;
 type Step = (typeof STEPS)[number];
 
 const YEARS = [2025, 2026, 2027, 2028, 2029, 2030];
@@ -72,6 +72,8 @@ export default function Onboarding() {
 
   const [levels, setLevels] = useState<JobLevel[]>(['internship', 'new_grad']);
   const [year, setYear] = useState<number | null>(null);
+  const [streams, setStreams] = useState<string[]>([RESUME]);
+  const [skills, setSkills] = useState<string[]>([]);
   const [cities, setCities] = useState<string[]>([]);
   const [remoteOk, setRemoteOk] = useState(true);
   const [countries, setCountries] = useState<string[]>(['IN']);
@@ -87,6 +89,8 @@ export default function Onboarding() {
         if (pr.job_levels?.length) setLevels(pr.job_levels);
         setYear(pr.grad_year);
         setCities(pr.locations ?? []);
+        if (pr.onboarded_at) setStreams(pr.streams ?? []); // a redo keeps their pick, even "none"
+        setSkills(pr.skills ?? []);
         setRemoteOk(pr.remote_ok);
         const saved = pr.work_countries?.length ? pr.work_countries : ans.work_countries?.split(',').filter(Boolean);
         if (saved?.length) setCountries(saved);
@@ -123,6 +127,7 @@ export default function Onboarding() {
         job_levels: levels,
         grad_year: year,
         locations: cities,
+        streams,
         remote_ok: remoteOk,
         work_countries: countries,
         open_abroad: abroad,
@@ -147,11 +152,12 @@ export default function Onboarding() {
         <Animated.View key={step} entering={entering} exiting={exiting} style={{ flex: 1 }}>
           {step === 'swipe' && <SwipeStep onDone={() => go(1)} />}
           {step === 'hunt' && <HuntStep levels={levels} setLevels={setLevels} year={year} setYear={setYear} />}
+          {step === 'work' && <WorkStep streams={streams} setStreams={setStreams} skills={skills} resume={resume} />}
           {step === 'where' && <WhereStep cities={cities} setCities={setCities} remoteOk={remoteOk} setRemoteOk={setRemoteOk} />}
           {step === 'papers' && <PapersStep countries={countries} setCountries={setCountries} abroad={abroad} setAbroad={setAbroad} />}
           {step === 'resume' && <ResumeStep resume={resume} />}
           {step === 'ready' && (
-            <ReadyStep levels={levels} year={year} cities={cities} remoteOk={remoteOk} countries={countries} abroad={abroad} resume={resume} />
+            <ReadyStep levels={levels} year={year} streams={streams} cities={cities} remoteOk={remoteOk} countries={countries} abroad={abroad} resume={resume} />
           )}
         </Animated.View>
       </View>
@@ -340,7 +346,42 @@ function HuntStep(props: { levels: JobLevel[]; setLevels: (l: JobLevel[]) => voi
   );
 }
 
-/* ------------------------------------------------------------------ 2. where */
+/* ------------------------------------------------------------------ 2. the work */
+
+function WorkStep(props: { streams: string[]; setStreams: (s: string[]) => void; skills: string[]; resume: Resume | null }) {
+  const p = usePaper();
+  const toggle = (id: string) => props.setStreams(props.streams.includes(id) ? props.streams.filter((x) => x !== id) : [...props.streams, id]);
+  const skills = props.resume?.parsed?.skills?.length ? props.resume.parsed.skills : props.skills;
+  const read = resumeStreams(skills);
+  const groups: [string, typeof STREAMS][] = [
+    ['tech', STREAMS.filter((s) => s.tech)],
+    ['everything else', STREAMS.filter((s) => !s.tech)],
+  ];
+  return (
+    <ScrollView contentContainerStyle={styles.page}>
+      <Title kicker="2 · the work" title="What do you want to work on?" line="Jobs outside your picks leave the deck. Pick none to see everything." />
+      <Tile
+        on={props.streams.includes(RESUME)}
+        color="yellow"
+        title="Match my resume"
+        line={read.length ? `Your skills say: ${read.map(streamLabel).join(', ')}` : 'We’ll read your streams from the skills on your resume.'}
+        onPress={() => toggle(RESUME)}
+      />
+      {groups.map(([name, list]) => (
+        <View key={name}>
+          <MonoBold style={{ marginTop: 24, marginBottom: 10 }}>{name}</MonoBold>
+          <Animated.View layout={LinearTransition.springify().damping(18)} style={styles.chips}>
+            {list.map((s, k) => (
+              <Tile key={s.id} round on={props.streams.includes(s.id)} color={INK_ORDER[k % INK_ORDER.length]} title={s.label} onPress={() => toggle(s.id)} />
+            ))}
+          </Animated.View>
+        </View>
+      ))}
+    </ScrollView>
+  );
+}
+
+/* ------------------------------------------------------------------ 3. where */
 
 function WhereStep(props: { cities: string[]; setCities: (c: string[]) => void; remoteOk: boolean; setRemoteOk: (b: boolean) => void }) {
   const p = usePaper();
@@ -354,7 +395,7 @@ function WhereStep(props: { cities: string[]; setCities: (c: string[]) => void; 
   };
   return (
     <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
-      <Title kicker="2 · the map" title="Where to?" line="Jobs in your cities get a boost. Pick none and we’ll treat everywhere the same." />
+      <Title kicker="3 · the map" title="Where to?" line="Jobs in your cities get a boost. Pick none and we’ll treat everywhere the same." />
       <Animated.View layout={LinearTransition.springify().damping(18)} style={styles.chips}>
         {all.map((c, k) => (
           <Tile key={c} round on={props.cities.includes(c)} color={INK_ORDER[k % INK_ORDER.length]} title={c} onPress={() => toggle(c)} />
@@ -398,7 +439,7 @@ function PapersStep(props: {
   return (
     <ScrollView contentContainerStyle={styles.page}>
       <Title
-        kicker="3 · the paperwork"
+        kicker="4 · the paperwork"
         title="Where can you work?"
         line="Countries where you can work without a visa. Applications ask, and we answer exactly what you pick."
       />
@@ -433,7 +474,7 @@ function ResumeStep({ resume }: { resume: Resume | null }) {
   const done = resume?.status === 'confirmed';
   return (
     <ScrollView contentContainerStyle={styles.page}>
-      <Title kicker="4 · the source" title="Feed the press." line="Your resume powers the fit score and every application. You check what we read." />
+      <Title kicker="5 · the source" title="Feed the press." line="Your resume powers the fit score and every application. You check what we read." />
       {resume ? (
         <Animated.View entering={ZoomIn.springify().damping(14)}>
           <Pressable onPress={() => router.push('/resume')} style={[styles.resumeCard, { borderColor: p.ink }]}>
@@ -468,6 +509,7 @@ function ResumeStep({ resume }: { resume: Resume | null }) {
 function ReadyStep(props: {
   levels: JobLevel[];
   year: number | null;
+  streams: string[];
   cities: string[];
   remoteOk: boolean;
   countries: string[];
@@ -488,6 +530,7 @@ function ReadyStep(props: {
   const lines: [string, string][] = [
     ['hunting', props.levels.map((l) => (l === 'internship' ? 'internships' : 'new grad')).join(' + ')],
     ['class of', props.year ? `’${String(props.year).slice(-2)}` : '—'],
+    ['streams', props.streams.length ? props.streams.map(streamLabel).join(', ') : 'everything'],
     ['cities', props.cities.length ? props.cities.join(', ') : 'anywhere'],
     ['remote', props.remoteOk ? 'yes' : 'no'],
     ['can work in', props.countries.length ? props.countries.map((c) => COUNTRY_LABEL[c] ?? c).join(', ') : '—'],
@@ -499,7 +542,7 @@ function ReadyStep(props: {
     <ScrollView contentContainerStyle={styles.page}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <View style={{ flex: 1 }}>
-          <MonoBold color={p.inkSoft}>5 · all set</MonoBold>
+          <MonoBold color={p.inkSoft}>6 · all set</MonoBold>
           <Display size={50} style={{ letterSpacing: -2, marginTop: 6 }}>You’re on the press.</Display>
         </View>
         <Animated.View style={[{ marginTop: -6, marginRight: -26, transform: [{ scale: 0.7 }] }]}>
