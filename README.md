@@ -29,6 +29,29 @@ npx expo start --tunnel   # prints an exps://….on.expo.app link reachable from
 Your friend installs Expo Go from the App Store, opens that link (or pastes it into Expo Go → Enter URL manually) and
 signs in with their own email: the first code creates their account. It works while this server runs on your Mac.
 
+### Share without your Mac (EAS Update)
+
+The app is published to Expo's servers (project `@appswipe/swipe-apply`, branch and channel `production`), so friends
+can open it in Expo Go any time:
+
+```
+exp://u.expo.dev/9634e943-dbe3-4124-8271-ea71b4604a32?channel-name=production
+```
+
+Expo Go only opens a project for its owner or members of the owning organization (since May 2026). So each friend
+makes a free Expo account, signs in to Expo Go with it, and is invited on expo.dev (appswipe → Settings → Members,
+role Viewer). The Wi-Fi "development servers" entry in Expo Go stays tied to the account running the dev server, so
+friends use the link above. Signing in to SwipeApply itself is separate: any email gets its own account.
+
+After changing the app, publish again and everyone gets it the next time they open it:
+
+```bash
+npm run publish:ios -- "what changed"
+```
+
+`runtimeVersion` follows the SDK (`exposdk:58.0.0`), which is what Expo Go for that SDK loads. The public Supabase URL and
+anon key are EAS environment variables (`production`), since a published bundle doesn't read the local `.env`.
+
 ## Connect Supabase (free tier)
 
 1. Create a project at supabase.com (free plan). Note that free projects pause after 7 days without activity.

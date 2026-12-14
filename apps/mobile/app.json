@@ -35,6 +35,18 @@
     "scheme": "swipeapply",
     "experiments": {
       "typedRoutes": true
+    },
+    "extra": {
+      "eas": {
+        "projectId": "9634e943-dbe3-4124-8271-ea71b4604a32"
+      }
+    },
+    "owner": "appswipe",
+    "runtimeVersion": {
+      "policy": "sdkVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/9634e943-dbe3-4124-8271-ea71b4604a32"
     }
   }
 }
