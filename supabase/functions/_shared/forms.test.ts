@@ -156,3 +156,19 @@ test('Lever and Ashby page scripts are plain, parseable page code that never pre
     assert.match(src, new RegExp(`^[\\s\\S]*\\("${ats}", \\[`));
   }
 });
+
+test('FamPay-style questions: current fixed CTC, years as ranges, open questions go to Claude', async () => {
+  const { yearsAnswer } = await import('./applyForm.ts');
+  assert.equal(yearsAnswer('12 months (internships)', ['1-4', '4-6', '6-8', '8+']), '1-4');
+  assert.equal(yearsAnswer('0 (fresher)', ['1-4', '4-6', '8+']), '1-4'); // below every range: the lowest
+  assert.equal(yearsAnswer('0 (fresher)', ['Fresher', '0-1', '1-3']), 'Fresher');
+  assert.equal(yearsAnswer('5 months (internships)', ['0-1', '1-3', '3+']), '0-1');
+  assert.equal(yearsAnswer('1.5 years', undefined), '1.5 years');
+  const { planAnswers } = await import('./applyForm.ts');
+  const { isDraftable } = await import('./draft.ts');
+  const q = (label: string, kind = 'textarea', options?: string[]) => ({ name: label, label, kind, required: true, options }) as never;
+  const sheet = [{ key: 'current_pay', label: '', value: '0 (student)', group: 'work' }, { key: 'experience_years', label: '', value: '12 months (internships)', group: 'work' }] as never;
+  const plan = planAnswers({ questions: [q('What’s your current fixed CTC?'), q('Please indicate your experiece in number of years', 'select', ['1-4', '4-6']), q('What excites you about Fam?'), q('Please tell us about a project that you are most proud of. Include links if possible.')], jobLocation: 'Bangalore', sheet, bank: {}, workCountries: ['IN'] });
+  assert.deepEqual(plan.map((i) => i.value), ['0 (student)', '1-4', null, null]);
+  assert.deepEqual(plan.map((i) => isDraftable(i)), [false, false, true, true]);
+});

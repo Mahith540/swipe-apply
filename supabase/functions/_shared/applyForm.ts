@@ -55,6 +55,29 @@ const CONSENT = /\b(i (acknowledge|agree|consent|certify|confirm|understand)|pri
 const VOLUNTARY = /\b(gender|race|ethnic|hispanic|latino|veteran|disab|sexual orientation|pronoun|transgender|demographic)/i;
 
 /** Pick the option that means `answer` (exact, then starts-with, then a few common meanings). */
+/**
+ * "How many years of experience?" from the months on the resume. For a list of ranges ("1-4", "4-6", "8+") the
+ * range that holds it, or the lowest one when the student has less than any; for a text box, the figure itself.
+ */
+export function yearsAnswer(text: string | null, options?: string[]): string | null {
+  if (!text) return null;
+  const m = text.match(/^([\d.]+)\s*(months|years)?/);
+  const years = m ? Number(m[1]) / (m[2] === 'months' ? 12 : 1) : 0;
+  if (!options?.length) return text;
+  const ranges = options.map((o) => {
+    const n = o.match(/(\d+(?:\.\d+)?)\s*(?:-|–|to)\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*\+|less than\s*(\d+)|^\s*(\d+)\b|fresher|no experience|none/i);
+    if (!n) return null;
+    if (n[1]) return { o, lo: Number(n[1]), hi: Number(n[2]) };
+    if (n[3]) return { o, lo: Number(n[3]), hi: Infinity };
+    if (n[4]) return { o, lo: 0, hi: Number(n[4]) };
+    if (n[5]) return { o, lo: Number(n[5]), hi: Number(n[5]) + 1 };
+    return { o, lo: 0, hi: 0.5 };
+  }).filter((x): x is { o: string; lo: number; hi: number } => !!x);
+  if (!ranges.length) return null;
+  const inside = ranges.find((r) => years >= r.lo && years < r.hi) ?? ranges.find((r) => years >= r.lo && years <= r.hi);
+  return (inside ?? ranges.reduce((a, b) => (b.lo < a.lo ? b : a))).o;
+}
+
 export function matchOption(options: string[], answer: string | null): string | null {
   if (!answer) return null;
   const a = answer.trim().toLowerCase();
@@ -142,8 +165,11 @@ export function planAnswers({ questions, jobLocation, sheet, bank, workCountries
         } else if (/sponsor/i.test(label)) {
           const c = countryIn(label, jobLocation);
           set(c && workCountries.length ? (workCountries.includes(c) ? 'No' : 'Yes') : null, 'setup');
-        } else if (/current (ctc|salary|compensation|stipend)/i.test(label)) set(bank.current_pay ?? null, 'saved', 'current_pay');
-        else if (/(expected|desired|target)[^?]{0,20}(ctc|salary|compensation|stipend|pay|ote)|(ctc|salary|compensation|stipend|pay) expectation|compensation expectations?/i.test(label)) {
+        } else if (/current[^?]{0,20}\b(ctc|salary|compensation|stipend|pay)\b/i.test(label)) {
+          set(bank.current_pay ?? s('current_pay'), bank.current_pay ? 'saved' : 'draft', 'current_pay');
+        } else if (/(years?|yrs)[^?]{0,25}experi|experi\w*[^?]{0,30}\b(years?|yrs)\b/i.test(label)) {
+          set(yearsAnswer(s('experience_years'), q.options), 'draft', 'experience_years');
+        } else if (/(expected|desired|target)[^?]{0,20}(ctc|salary|compensation|stipend|pay|ote)|(ctc|salary|compensation|stipend|pay) expectation|compensation expectations?/i.test(label)) {
           set(bank.expected_pay ?? null, 'saved', 'expected_pay');
         } else if (/notice period/i.test(label)) set(bank.notice_period ?? null, 'saved', 'notice_period');
         else if (/start date|available to start|earliest start|when can you (start|join)|joining date/i.test(label)) set(bank.start_date ?? null, 'saved', 'start_date');

@@ -56,3 +56,9 @@ test('only open long-answer questions are drafted; pay, notice and cover letters
   assert.ok(!isDraftable({ kind: 'textarea', label: 'Anything else?', source: 'saved' }));
   assert.ok(!isDraftable({ kind: 'textarea', label: 'Additional information', source: 'voluntary' }));
 });
+
+test('profile links reach the draft so "include links" questions can use them', async () => {
+  const { resumeText: rt } = await import('./draft.ts');
+  const text = rt({ name: 'A', location: null, links: [{ label: 'GitHub', url: 'https://github.com/a' }], sections: [], education: [], experience: [], projects: [], skills: [], skillGroups: [] } as never);
+  assert.match(text, /Links: GitHub https:\/\/github\.com\/a/);
+});
