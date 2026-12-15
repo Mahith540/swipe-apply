@@ -1,12 +1,12 @@
 // Fetchers for the public job-board APIs. None of these need a key.
 
-export type Ats = 'greenhouse' | 'lever' | 'ashby' | 'smartrecruiters' | 'kula';
+export type Ats = 'greenhouse' | 'lever' | 'ashby' | 'smartrecruiters' | 'kula' | 'workday';
 
 export interface Company {
   name: string;
   ats: Ats;
   board_token: string;
-  /** SmartRecruiters only: keep one country's postings (ISO code, e.g. "in"), for big global boards. */
+  /** SmartRecruiters and Workday: keep one country's postings (ISO code, e.g. "in"), for big global boards. */
   country?: string;
 }
 
@@ -231,10 +231,116 @@ async function kula(token: string): Promise<RawJob[]> {
     });
 }
 
+// Workday career sites (NVIDIA, Salesforce, Walmart Global Tech…). Each site has a public JSON API behind its
+// page: POST …/wday/cxs/<tenant>/<site>/jobs lists 20 postings at a time (with location facets), and GET
+// …/wday/cxs/<tenant>/<site><externalPath> has one posting's description. board_token is "<tenant>.wd<N>/<site>",
+// e.g. "nvidia.wd5/NVIDIAExternalCareerSite". Workday throttles hard (429), so every Workday request in a run
+// goes through one queue with a pause between them, clearly senior titles are skipped before fetching details,
+// and details are capped per company (intern and graduate titles first).
+const WD_GAP_MS = 2000;
+/** Waits after a 429 before trying again; after the last one the site is skipped for this run. */
+const WD_BACKOFF_MS = [60_000, 120_000];
+const WD_MAX_DETAILS = 40;
+/** Read these first, so the cap never pushes an internship out. */
+const WD_EARLY = /\b(intern\w*|graduate|grad|fresher|trainee|apprentice|campus|associate|entry|early career|university|(engineer|developer|analyst)\s*[-–]?\s*(i|1))\b/i;
+const WD_SENIOR = /\b(senior|sr\.?|staff|principal|lead|manager|director|head|vp|avp|architect|ii|iii|iv|consultant)\b/i;
+const COUNTRY_NAME: Record<string, RegExp> = { in: /^india$/i };
+let wdChain: Promise<unknown> = Promise.resolve();
+
+/** One Workday request at a time across the whole run; a 429 waits a minute, then two, then gives up. */
+function wdFetch(url: string, init: RequestInit = {}): Promise<any> {
+  const run = async () => {
+    for (let attempt = 0; ; attempt++) {
+      await new Promise((r) => setTimeout(r, attempt ? WD_BACKOFF_MS[attempt - 1] : WD_GAP_MS));
+      const res = await fetch(url, { ...init, headers: { 'User-Agent': UA, Accept: 'application/json', 'Content-Type': 'application/json', ...init.headers } });
+      if (res.status === 429 && attempt < WD_BACKOFF_MS.length) continue;
+      if (!res.ok) throw new Error(`${res.status} ${res.statusText} for ${url}`);
+      return res.json();
+    }
+  };
+  const p = wdChain.then(run, run);
+  wdChain = p.catch(() => {});
+  return p;
+}
+
+/** The facet value for a country, wherever the site keeps it ("locationCountry", "Location_Country", custom names). */
+export function workdayCountryFacet(facets: any[], country: string): { param: string; id: string } | null {
+  const want = COUNTRY_NAME[country.toLowerCase()];
+  if (!want) return null;
+  const scan = (fs: any[] | undefined, param: string | null): { param: string; id: string } | null => {
+    for (const f of fs ?? []) {
+      if (f.facetParameter) {
+        const hit = scan(f.values, f.facetParameter);
+        if (hit) return hit;
+      } else if (param && want.test(String(f.descriptor ?? '').trim())) return { param, id: f.id };
+    }
+    return null;
+  };
+  return scan(facets, null);
+}
+
+/** "Posted Today", "Posted 3 Days Ago", "Posted 30+ Days Ago" → an ISO date. */
+export function workdayPosted(text: string | undefined, now = Date.now()): string | null {
+  if (!text) return null;
+  if (/today/i.test(text)) return new Date(now).toISOString();
+  if (/yesterday/i.test(text)) return new Date(now - 86_400_000).toISOString();
+  const n = text.match(/(\d+)\+?\s*days?/i);
+  return n ? new Date(now - Number(n[1]) * 86_400_000).toISOString() : null;
+}
+
+async function workday(token: string, c?: Company): Promise<RawJob[]> {
+  const [host, site] = token.split('/');
+  const tenant = host.split('.')[0];
+  const base = `https://${host}.myworkdayjobs.com/wday/cxs/${tenant}/${site}`;
+  const list = (appliedFacets: Record<string, string[]>, offset: number) =>
+    wdFetch(`${base}/jobs`, { method: 'POST', body: JSON.stringify({ appliedFacets, limit: 20, offset, searchText: '' }) });
+
+  const first = await list({}, 0);
+  let facets: Record<string, string[]> = {};
+  if (c?.country) {
+    const f = workdayCountryFacet(first.facets ?? [], c.country);
+    if (!f) return []; // no postings in that country on this site
+    facets = { [f.param]: [f.id] };
+  }
+  const postings: any[] = [];
+  for (let offset = 0; offset < 400; offset += 20) {
+    const page = offset === 0 && !c?.country ? first : await list(facets, offset);
+    postings.push(...(page.jobPostings ?? []));
+    if (!page.jobPostings?.length || postings.length >= (page.total ?? 0)) break;
+  }
+  const wanted = postings
+    .filter((p) => p.externalPath && !WD_SENIOR.test(p.title ?? ''))
+    .sort((a, b) => Number(WD_EARLY.test(b.title ?? '')) - Number(WD_EARLY.test(a.title ?? '')))
+    .slice(0, WD_MAX_DETAILS);
+
+  const out: RawJob[] = [];
+  for (const p of wanted) {
+    const d = await wdFetch(`${base}${p.externalPath}`).catch(() => null);
+    const j = d?.jobPostingInfo;
+    if (!j) continue;
+    const where = [j.location, ...(j.additionalLocations ?? [])].filter(Boolean).join('; ') || p.locationsText || null;
+    out.push({
+      external_id: `${tenant}:${j.jobReqId ?? j.id ?? p.externalPath}`,
+      title: j.title ?? p.title,
+      location: where,
+      remote: /remote/i.test(`${where ?? ''} ${j.remoteType ?? ''}`),
+      description: htmlToText(j.jobDescription ?? ''),
+      apply_url: j.externalUrl ?? `https://${host}.myworkdayjobs.com/en-US/${site}${p.externalPath}`,
+      posted_at: j.startDate ? new Date(j.startDate).toISOString() : workdayPosted(p.postedOn),
+      employment_type: j.timeType ?? null,
+      salary_min: null,
+      salary_max: null,
+      salary_currency: null,
+    });
+  }
+  return out;
+}
+
 export const fetchers: Record<Ats, (token: string, company?: Company) => Promise<RawJob[]>> = {
   greenhouse,
   lever,
   ashby,
   smartrecruiters,
   kula,
+  workday,
 };

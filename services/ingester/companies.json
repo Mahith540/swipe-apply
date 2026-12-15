@@ -71,5 +71,21 @@
   { "name": "Notion", "ats": "ashby", "board_token": "notion" },
   { "name": "OpenAI", "ats": "ashby", "board_token": "openai" },
   { "name": "Linear", "ats": "ashby", "board_token": "linear" },
-  { "name": "Supabase", "ats": "ashby", "board_token": "supabase" }
+  { "name": "Supabase", "ats": "ashby", "board_token": "supabase" },
+  { "name": "Composio", "ats": "ashby", "board_token": "composio" },
+  { "name": "Headout", "ats": "ashby", "board_token": "headout" },
+  { "name": "Plane", "ats": "ashby", "board_token": "plane" },
+  { "name": "Ema", "ats": "ashby", "board_token": "ema" },
+  { "name": "Smallest.ai", "ats": "ashby", "board_token": "smallest" },
+  { "name": "HighRadius", "ats": "greenhouse", "board_token": "highradius" },
+  { "name": "Zenoti", "ats": "greenhouse", "board_token": "zenoti" },
+  { "name": "Observe.AI", "ats": "greenhouse", "board_token": "observeai" },
+  { "name": "Elastic", "ats": "greenhouse", "board_token": "elastic" },
+  { "name": "IMC Trading", "ats": "greenhouse", "board_token": "imc" },
+  { "name": "DevRev", "ats": "greenhouse", "board_token": "devrev" },
+  { "name": "Sigmoid", "ats": "greenhouse", "board_token": "sigmoid" },
+  { "name": "NielsenIQ", "ats": "smartrecruiters", "board_token": "NielsenIQ", "country": "in" },
+  { "name": "Experian", "ats": "smartrecruiters", "board_token": "Experian", "country": "in" },
+  { "name": "Continental", "ats": "smartrecruiters", "board_token": "Continental", "country": "in" },
+  { "name": "Salesforce", "ats": "workday", "board_token": "salesforce.wd12/External_Career_Site", "country": "in" }
 ]
