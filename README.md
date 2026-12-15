@@ -6,7 +6,7 @@ One Expo codebase for iOS, Android and web, on a $0 stack.
 
 ```
 apps/mobile          Expo (React Native) app: Expo Router, Reanimated, Gesture Handler, Supabase
-services/ingester    Pulls student / new-grad postings from Greenhouse, Lever, Ashby, SmartRecruiters and Kula boards
+services/ingester    Pulls student / new-grad postings from Greenhouse, Lever, Ashby, SmartRecruiters, Kula and Workday boards
 supabase/migrations  Postgres schema, RLS, triggers, feed RPC, storage bucket
 ```
 
@@ -120,7 +120,7 @@ backfill them. If the function is unreachable, the app falls back to `get_feed()
 
 ```bash
 npx supabase functions deploy feed
-node --test supabase/functions/_shared/*.test.ts services/ingester/test/*.test.ts   # 91 tests
+node --test supabase/functions/_shared/*.test.ts services/ingester/test/*.test.ts   # 93 tests
 ```
 
 ## Guided apply
@@ -223,6 +223,12 @@ Add companies to `services/ingester/companies.json` (`ats` + `board_token`, the 
 company's careers URL, e.g. `boards.greenhouse.io/<token>`, `jobs.lever.co/<token>`,
 `jobs.ashbyhq.com/<token>`, `jobs.smartrecruiters.com/<token>`, `careers.kula.ai/<token>`). For a big global SmartRecruiters board, add
 `"country": "in"` to keep only Indian postings.
+
+**Workday** boards use `"ats": "workday"` and `"board_token": "<tenant>.wdN/<site>"`, from
+`<tenant>.wdN.myworkdayjobs.com/<site>`, always with `"country": "in"`. The reader is deliberately slow: 2 s between
+requests, at most 40 job pages per site (intern and graduate titles first), and on "Too Many Requests" it waits
+1 then 2 minutes and skips the site for the day. Many Workday sites (NVIDIA, Walmart, Dell, HPE, Carrier, Labcorp)
+refuse automated readers outright, so only Salesforce is listed; don't add a site that refuses, and never work around it.
 
 The classifier knows Indian wording: "SDE 1", "Associate SDE", "Graduate Engineer Trainee", "freshers welcome",
 "0–2 years", "2026 batch", "2025/2026 passouts". Pay is shown as people say it: `₹18–24 LPA`, `₹50k/mo`.
