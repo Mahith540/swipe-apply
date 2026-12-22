@@ -120,7 +120,7 @@ backfill them. If the function is unreachable, the app falls back to `get_feed()
 
 ```bash
 npx supabase functions deploy feed
-node --test supabase/functions/_shared/*.test.ts services/ingester/test/*.test.ts   # 93 tests
+node --test supabase/functions/_shared/*.test.ts services/ingester/test/*.test.ts   # 97 tests
 ```
 
 ## Guided apply
@@ -182,6 +182,19 @@ type-ahead boxes, multi choices are checkboxes. Ashby's own "Autofill from resum
 
 Demographic questions are never answered or remembered, even when a form makes one required (Meesho's
 Lever form does): the student answers those on the form each time.
+
+### The form, filled in on their page: Kula, SmartRecruiters
+
+Some sites only show the form after the job post's own **Apply** button (Kula opens `/apply/`, SmartRecruiters
+its one-click page), and there's no public form description to read ahead. For these, **Apply in the app,
+filled in** opens the job post in the in-app browser with `PAGE_SCAN_SCRIPT` (`_shared/pageFill.ts`). The
+student taps the site's Apply; when a page shows an application form (a few fields, one of them an email box or
+a file upload), the script reads each field's label and sends them to the app. `pageQuestions()` turns them into
+the usual questions (education and work-history blocks are left to the site's own resume autofill),
+`planAnswers()` answers them, open questions get a written draft, and `pageFillCall()` types the answers in and
+attaches the tailored PDF. Phone boxes with their own +91 picker get the 10-digit number. As everywhere, it never
+taps Apply or Submit, never touches a captcha, and leaves consent and demographic questions alone. Workday stays
+manual: its form needs an account first.
 
 ### Open questions, drafted for each job
 
