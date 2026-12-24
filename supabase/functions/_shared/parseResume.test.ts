@@ -265,3 +265,71 @@ test('LaTeX layout: nothing on the resume is dropped', () => {
     items: ['AWS Certified Cloud Practitioner (CLF-C02): Amazon Web Services, 2026.', 'Smart India Hackathon 2024: Winner, software edition.'],
   }]);
 });
+
+// A PDF whose "•" marks were drawn as pictures (Word, some LaTeX): no bullet characters come out, and long points
+// wrap onto a second line. Made-up person; the text is what unpdf gives for such a PDF.
+const NO_MARKS = `Arjun Mehta
++91 98765 00000 | arjun.mehta@example.com | linkedin.com/in/arjunmehta | github.com/arjunm
+EDUCATION
+Vellore Institute of Technology Vellore, Tamil Nadu
+Bachelor of Technology in Computer Science and Engineering; CGPA: 8.62/10 Aug 2022 – May 2026
+EXPERIENCE
+Software Development Intern May 2025 – Jul 2025
+Zeta Suite Bengaluru, Karnataka
+Designed and shipped a reconciliation microservice in Java and Spring Boot that processes over two million card
+transactions every day across three issuing banks
+Reduced the p99 latency of the ledger read API by 41% by adding a Redis cache and rewriting slow PostgreSQL
+queries flagged by pg_stat_statements
+Wrote contract tests with Pact for six internal services, catching four breaking changes before release
+Machine Learning Research Intern Dec 2024 – Feb 2025
+IIT Madras – Robert Bosch Centre for Data Science and AI Chennai, Tamil Nadu
+Trained a lightweight transformer in PyTorch to detect fraudulent UPI transactions, improving recall by 12 points over
+the gradient boosting baseline while keeping inference under 5 ms
+PROJECTS
+MediQueue | React, TypeScript, Node.js, Express, MongoDB, Socket.IO Jan 2025
+Built a real-time hospital queue manager used by two clinics in Vellore, with live token updates over WebSockets and
+SMS alerts through Twilio for patients waiting outside
+Deployed on AWS EC2 with Docker and GitHub Actions; serves around 600 patients a week
+StudySync | Flutter, Firebase, Python, FastAPI Aug 2024
+Cross-platform study planner that turns a syllabus PDF into a revision timetable using spaced repetition
+TECHNICAL SKILLS
+Languages: Java, Python, TypeScript, JavaScript, C++, SQL
+Frameworks: Spring Boot, React, Node.js, Express, FastAPI, Flutter, PyTorch
+Developer Tools: Git, Docker, AWS (EC2, S3, Lambda), GitHub Actions, PostgreSQL, Redis, MongoDB
+ACHIEVEMENTS
+Finalist, Smart India Hackathon 2024 (top 5 of 300+ teams in the fintech track)
+Solved 600+ problems on LeetCode; contest rating 1850 (top 7% globally)`;
+
+test('points without "•" are kept, and wrapped lines join the point they belong to', () => {
+  const r = parseResume(NO_MARKS);
+  assert.deepEqual(r.experience.map((e) => [e.company, e.title, e.bullets.length]), [
+    ['Zeta Suite', 'Software Development Intern', 3],
+    ['IIT Madras – Robert Bosch Centre for Data Science and AI', 'Machine Learning Research Intern', 1],
+  ]);
+  assert.equal(
+    r.experience[0].bullets[0],
+    'Designed and shipped a reconciliation microservice in Java and Spring Boot that processes over two million card transactions every day across three issuing banks',
+  );
+  assert.ok(r.experience[0].bullets[1].endsWith('queries flagged by pg_stat_statements'));
+});
+
+test('projects without "•": one project per title, its points whole, its date kept', () => {
+  const r = parseResume(NO_MARKS);
+  assert.deepEqual(r.projects.map((p) => [p.name, p.dates, p.bullets.length]), [
+    ['MediQueue', 'Jan 2025', 2],
+    ['StudySync', 'Aug 2024', 1],
+  ]);
+  assert.equal(r.projects[0].stackText, 'React, TypeScript, Node.js, Express, MongoDB, Socket.IO');
+  assert.ok(r.projects[0].bullets[0].endsWith('with live token updates over WebSockets and SMS alerts through Twilio for patients waiting outside'));
+});
+
+test('"•" points with wrapped lines and titles without a stack still read the same', () => {
+  const marked = NO_MARKS
+    .replace(/^(Designed|Reduced|Wrote|Trained|Built|Deployed|Cross-platform|Finalist|Solved)/gm, '• $1')
+    .replace('MediQueue | React, TypeScript, Node.js, Express, MongoDB, Socket.IO Jan 2025', 'MediQueue Jan 2025')
+    .replace('StudySync | Flutter, Firebase, Python, FastAPI Aug 2024', 'StudySync Aug 2024');
+  const r = parseResume(marked);
+  assert.deepEqual(r.experience.map((e) => e.bullets.length), [3, 1]);
+  assert.deepEqual(r.projects.map((p) => [p.name, p.bullets.length]), [['MediQueue', 2], ['StudySync', 1]]);
+  assert.equal(r.extras?.find((x) => x.section === 'certifications')?.items.length, 2);
+});
