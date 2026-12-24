@@ -51,7 +51,8 @@
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
     "lint": "expo lint",
-    "publish:ios": "npx -y eas-cli@latest update --branch production --environment production --platform ios --non-interactive --message"
+    "publish:ios": "npx -y eas-cli@latest update --branch production --environment production --platform ios --non-interactive --message",
+    "publish": "npx -y eas-cli@latest update --branch production --environment production --platform all --non-interactive --message"
   },
   "private": true
 }

@@ -46,8 +46,27 @@ friends use the link above. Signing in to SwipeApply itself is separate: any ema
 After changing the app, publish again and everyone gets it the next time they open it:
 
 ```bash
-npm run publish:ios -- "what changed"
+npm run publish -- "what changed"
 ```
+
+(`publish` sends it to iPhone and Android, including the APK below; `publish:ios` to iPhone only.)
+
+### Android APK (no Expo Go, no store)
+
+`eas.json` has an `apk` profile: a standalone Android app anyone can install from a link, on the `production`
+update channel, so it picks up every `npm run publish` like Expo Go does. Rebuild only when native code or the SDK
+changes:
+
+```bash
+npx eas-cli build --platform android --profile apk
+```
+
+The download link is on the build page (expo.dev → appswipe → swipe-apply → Builds). On the phone: open the link,
+allow installs from the browser when Android asks, install, sign in with any email. The signing key lives on EAS;
+keep using it, including for Google Play later.
+
+To share it, attach the APK to a GitHub release (`SwipeApply.apk`), so this link always gets the newest one:
+https://github.com/Mahith540/swipe-apply/releases/latest/download/SwipeApply.apk
 
 `runtimeVersion` follows the SDK (`exposdk:58.0.0`), which is what Expo Go for that SDK loads. The public Supabase URL and
 anon key are EAS environment variables (`production`), since a published bundle doesn't read the local `.env`.
@@ -57,8 +76,11 @@ anon key are EAS environment variables (`production`), since a published bundle 
 1. Create a project at supabase.com (free plan). Note that free projects pause after 7 days without activity.
 2. SQL editor → paste and run every file in `supabase/migrations/`, in order
    (or `npx supabase link && npx supabase db push`).
-3. Authentication → Providers → Email: enable it, and set the email template to send the
-   `{{ .Token }}` code (the app signs in with a 6-digit code, no password).
+3. Authentication → Providers → Email: enable it. Authentication → Emails → Templates: paste
+   `supabase/templates/sign-in-code.html` into **both "Confirm sign up" and "Magic link"** (subject
+   `{{ .Token }} is your SwipeApply code`). New users get "Confirm sign up", returning users "Magic link"; if only
+   one has the code, the other sends a link instead. The app signs in with the 8-digit code, no password.
+   Authentication → URL Configuration: set Site URL to a real page (not the default localhost).
 4. App keys: `cp apps/mobile/.env.example apps/mobile/.env` and fill in the URL and the **anon** key.
 5. Ingester keys: `cp services/ingester/.env.example services/ingester/.env` and fill in the URL and the **service-role** key
    (server only: never ship it in the app).
