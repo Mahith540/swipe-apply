@@ -102,8 +102,14 @@ export default function JobDetails() {
             </Body>
           ))}
           <Pressable onPress={() => Linking.openURL(job.apply_url)} style={[styles.source, { borderColor: p.ink }]}>
-            <MonoBold>original posting ↗</MonoBold>
+            <MonoBold>{job.ats === 'himalayas' ? 'posting on Himalayas ↗' : 'original posting ↗'}</MonoBold>
           </Pressable>
+          {job.ats === 'himalayas' && (
+            // Their terms: listings from their API say where they came from, with a link back.
+            <Pressable onPress={() => Linking.openURL('https://himalayas.app')} hitSlop={8} style={{ marginTop: 10, alignSelf: 'flex-start' }}>
+              <Mono color={p.inkSoft} style={{ textTransform: 'none' }}>Remote job found via Himalayas (himalayas.app)</Mono>
+            </Pressable>
+          )}
         </View>
       </ScrollView>
 

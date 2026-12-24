@@ -47,7 +47,7 @@ async function ingest(c: Company) {
   elsewhere += levelled.length - kept.length;
   totalKept += kept.length;
   const t0 = performance.now();
-  const signals = new Map(kept.map(({ j }) => [j.external_id, jobSignals({ ...j, company_name: c.name })]));
+  const signals = new Map(kept.map(({ j }) => [j.external_id, jobSignals({ ...j, company_name: j.company_name ?? c.name })]));
   signalMs += performance.now() - t0;
   for (const sig of signals.values()) skillCount += sig.required.length + sig.bonus.length;
   console.log(
@@ -56,22 +56,35 @@ async function ingest(c: Company) {
   if (dryRun) {
     for (const { j, level } of kept.slice(0, 3)) {
       const sig = signals.get(j.external_id)!;
-      console.log(`    · [${level}] ${j.title} — ${j.location ?? ''}  {${sig.required.slice(0, 5).join(', ')}${sig.bonus.length ? ` | bonus: ${sig.bonus.slice(0, 3).join(', ')}` : ''}}`);
+      console.log(`    · [${level}] ${j.company_name ? `${j.company_name}: ` : ''}${j.title} — ${j.location ?? ''}  {${sig.required.slice(0, 5).join(', ')}${sig.bonus.length ? ` | bonus: ${sig.bonus.slice(0, 3).join(', ')}` : ''}}`);
     }
     return;
   }
 
-  const { data: company, error: cErr } = await db!
-    .from('companies')
-    .upsert({ name: c.name, ats: c.ats, board_token: c.board_token }, { onConflict: 'ats,board_token' })
-    .select('id')
-    .single();
-  if (cErr) throw cErr;
+  // A job site with many employers (Himalayas) files each job under the company actually hiring.
+  const aggregator = raw.some((j) => j.company_name);
+  const companyIds = new Map<string, string>();
+  const companyOf = async (name: string, token: string) => {
+    if (companyIds.has(token)) return companyIds.get(token)!;
+    const { data, error } = await db!
+      .from('companies')
+      .upsert({ name, ats: c.ats, board_token: token }, { onConflict: 'ats,board_token' })
+      .select('id')
+      .single();
+    if (error) throw error;
+    companyIds.set(token, data.id);
+    return data.id as string;
+  };
+  const mainId = aggregator ? null : await companyOf(c.name, c.board_token);
 
   const now = new Date().toISOString();
-  const rows = kept.map(({ j, level }) => ({
-    company_id: company.id,
-    company_name: c.name,
+  const rows = [];
+  for (const { j, level } of kept) {
+    const name = j.company_name ?? c.name;
+    const id = mainId ?? (await companyOf(name, j.company_slug ?? name.toLowerCase().replace(/[^a-z0-9]+/g, '-')));
+    rows.push({
+    company_id: id,
+    company_name: name,
     ats: c.ats,
     external_id: j.external_id,
     title: j.title,
@@ -88,19 +101,17 @@ async function ingest(c: Company) {
     signals: signals.get(j.external_id),
     is_active: true,
     last_seen_at: now,
-  }));
+    });
+  }
   for (let i = 0; i < rows.length; i += 200) {
     const { error } = await db!.from('jobs').upsert(rows.slice(i, i + 200), { onConflict: 'ats,external_id' });
     if (error) throw error;
   }
-  // Anything from this company we didn't see this run has been taken down.
-  const { error: closeErr } = await db!
-    .from('jobs')
-    .update({ is_active: false })
-    .eq('company_id', company.id)
-    .lt('last_seen_at', now);
+  // Anything we didn't see this run has been taken down: this company's jobs, or for a job site the site's.
+  const close = db!.from('jobs').update({ is_active: false }).lt('last_seen_at', now);
+  const { error: closeErr } = await (aggregator || !mainId ? close.eq('ats', c.ats) : close.eq('company_id', mainId));
   if (closeErr) throw closeErr;
-  await db!.from('companies').update({ last_ingested_at: now }).eq('id', company.id);
+  if (companyIds.size) await db!.from('companies').update({ last_ingested_at: now }).in('id', [...companyIds.values()]);
 }
 
 const queue = [...companies];

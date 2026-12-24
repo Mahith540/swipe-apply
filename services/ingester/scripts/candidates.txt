@@ -1,0 +1,328 @@
+# Companies hiring in India to look for on public job boards (Greenhouse, Lever, Ashby, SmartRecruiters).
+# One per line: "Name" or "Name | slug1, slug2" when the board's name differs. Order doesn't matter.
+Zepto
+Blinkit
+Groww
+Zerodha
+Upstox
+Dhan
+INDmoney
+Jupiter | jupiter-money, jupitermoney
+Fi Money | fi, epifi
+Niyo
+Navi
+Slice
+OneCard
+Jar
+CRED
+Razorpay
+PayU
+Cashfree
+Juspay
+Pine Labs | pinelabs
+BharatPe
+Paytm
+PhonePe
+MobiKwik
+Mswipe
+Open Financial | open, bankopen
+Perfios
+Setu
+Decentro
+M2P Fintech | m2p, m2pfintech
+Zeta
+Lentra
+Signzy
+IDfy
+HyperVerge
+Credgenics
+Kissht
+KreditBee
+Moneyview | moneyview, whizdm
+Smallcase
+Scripbox
+Acko
+Digit Insurance | godigit
+PolicyBazaar | policybazaar
+Plum
+Onsurity
+Loop Health | loophealth
+Ditto Insurance | ditto, joinditto
+Freshworks
+Zoho
+Postman
+BrowserStack
+Chargebee
+Druva
+Icertis
+Innovaccer
+MindTickle
+Darwinbox
+Whatfix
+Hasura
+Atlan
+Sprinklr
+Gupshup
+Yellow.ai | yellowai, yellow
+Haptik
+Exotel
+Ozonetel
+LeadSquared
+Capillary Technologies | capillary, capillarytech
+MoEngage
+CleverTap
+WebEngage
+Netcore Cloud | netcore
+Uniphore
+Observe.AI
+Sarvam AI | sarvam, sarvamai
+Krutrim
+Ola Electric | olaelectric
+Ather Energy | atherenergy, ather
+Ultraviolette
+Rapido
+Ola
+Uber
+Swiggy
+Zomato
+Dunzo
+BigBasket
+Meesho
+Flipkart
+Myntra
+Nykaa
+Lenskart
+Mamaearth | honasa
+boAt | boat, imaginemarketing
+Purplle
+FirstCry
+Urban Company | urbancompany
+NoBroker
+Housing.com | housing
+Square Yards | squareyards
+Livspace
+Cars24
+Spinny
+CarDekho
+Delhivery
+Shiprocket
+Shadowfax
+Porter
+BlackBuck
+Rivigo
+Locus
+FarEye
+Ninjacart
+DeHaat
+Licious
+Country Delight | countrydelight
+Rebel Foods | rebelfoods
+Zetwerk
+Moglix
+OfBusiness
+Infra.Market | inframarket
+Udaan
+Jumbotail
+Unacademy
+upGrad
+PhysicsWallah | pw, physicswallah
+Vedantu
+Byju's | byjus
+Eruditus
+Simplilearn
+Scaler | scaler, interviewbit
+Masai School | masai, masaischool
+Classplus
+Leap Scholar | leap, leapscholar
+Teachmint
+Toppr
+Cuemath
+PlanetSpark
+Practo
+PharmEasy
+Tata 1mg | 1mg, tata1mg
+Cult.fit | cultfit, curefit
+HealthifyMe
+Pristyn Care | pristyncare
+Innov8
+Qure.ai | qure, qureai
+Niramai
+Dream11 | dream11, dreamsports
+MPL | mpl, mobilepremierleague
+Games24x7
+Nazara
+Winzo
+Zupee
+ShareChat | sharechat, mohalla
+Moj
+Dailyhunt | dailyhunt, versein
+InMobi
+Glance
+Pocket FM | pocketfm
+Kuku FM | kukufm
+Josh | josh, verse
+Koo
+MakeMyTrip | makemytrip, mmt
+EaseMyTrip
+ixigo
+Cleartrip
+OYO | oyo, oyorooms
+Zostel
+Treebo
+Nobroker
+Apna | apna, apnatime
+Instahyre
+Cutshort
+Unstop
+Internshala
+Naukri | infoedge
+Info Edge | infoedge
+Freshtohome
+Ninjavan
+Tekion
+Rippling
+Atlassian
+Salesforce
+Adobe
+Microsoft
+Google
+Amazon
+Meta
+Apple
+Nvidia
+Intel
+AMD
+Qualcomm
+Texas Instruments | ti
+Cisco
+VMware
+Oracle
+SAP
+ServiceNow
+Workday
+Intuit
+PayPal
+Visa
+Mastercard
+American Express | amex
+Goldman Sachs | goldmansachs
+JPMorgan Chase | jpmorgan
+Morgan Stanley | morganstanley
+Deutsche Bank | deutschebank
+Barclays
+HSBC
+Standard Chartered | standardchartered
+Wells Fargo | wellsfargo
+Citi
+DE Shaw | deshaw
+Tower Research | towerresearch, towerresearchcapital
+Graviton Research | graviton, gravitonresearch, gravitonresearchcapital
+Quadeye
+Optiver
+Jane Street | janestreet
+Squarepoint
+Alphagrep
+Media.net | medianet
+Directi
+Flock
+Zeta Suite | zeta
+Sigmoid
+Fractal Analytics | fractal
+Mu Sigma | musigma
+Tiger Analytics | tigeranalytics
+LatentView | latentview
+Tredence
+Quantiphi
+Gramener
+Course5
+Thoughtworks
+Nagarro
+Publicis Sapient | publicissapient
+Globant
+EPAM
+Persistent Systems | persistent
+Mphasis
+LTIMindtree | ltimindtree
+Coforge
+Hexaware
+Zensar
+Cognizant
+Accenture
+Capgemini
+Deloitte
+EY
+KPMG
+PwC
+Grant Thornton | grantthornton
+Twilio
+Stripe
+Coinbase
+Airbnb
+Booking.com | booking, bookingcom
+Expedia
+Walmart
+Target
+Lowe's | lowes
+Wayfair
+Uber Eats | uber
+DoorDash
+Instacart
+Dropbox
+Box
+Zendesk
+HubSpot
+Okta
+Cloudflare
+Datadog
+Snowflake
+Databricks
+Confluent
+MongoDB
+Elastic
+GitLab
+HashiCorp
+New Relic | newrelic
+Splunk
+Palo Alto Networks | paloaltonetworks
+CrowdStrike
+Zscaler
+Netskope
+Fortinet
+Check Point | checkpoint
+Rubrik
+Cohesity
+Nutanix
+Commvault
+Arista
+Juniper
+Akamai
+Fastly
+Atlassian
+Canva
+Figma
+Notion
+Miro
+Grammarly
+Duolingo
+Spotify
+Netflix
+LinkedIn
+Indeed
+Glassdoor
+Zillow
+Remitly
+Wise
+Revolut
+Klarna
+Adyen
+Checkout.com | checkout
+Deel
+Remote | remote, remotecom
+Oyster
+Multiplier
+Skuad
+Hubstaff
+Toptal
+Turing
+Andela
+Crossover

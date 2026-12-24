@@ -29,6 +29,8 @@ export function classifyLevel(job: RawJob): Level | null {
   if (SENIOR.test(title)) return null;
   if (NEW_GRAD.test(title) || /\bentry[- ]level\b/i.test(type)) return 'new_grad';
   if (FRESHER_TEXT.test(text)) return 'new_grad';
+  // A job site that files the role as entry-level (Himalayas) is trusted when nothing above says otherwise.
+  if (job.level_hint) return job.level_hint;
   return null;
 }
 

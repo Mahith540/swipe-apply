@@ -87,5 +87,18 @@
   { "name": "NielsenIQ", "ats": "smartrecruiters", "board_token": "NielsenIQ", "country": "in" },
   { "name": "Experian", "ats": "smartrecruiters", "board_token": "Experian", "country": "in" },
   { "name": "Continental", "ats": "smartrecruiters", "board_token": "Continental", "country": "in" },
-  { "name": "Salesforce", "ats": "workday", "board_token": "salesforce.wd12/External_Career_Site", "country": "in" }
+  { "name": "Salesforce", "ats": "workday", "board_token": "salesforce.wd12/External_Career_Site", "country": "in" },
+  { "name": "Himalayas (remote, open to India)", "ats": "himalayas", "board_token": "IN" },
+  { "name": "Unacademy", "ats": "smartrecruiters", "board_token": "unacademy", "country": "in" },
+  { "name": "Instahyre", "ats": "smartrecruiters", "board_token": "instahyre", "country": "in" },
+  { "name": "Tekion", "ats": "ashby", "board_token": "tekion" },
+  { "name": "Tower Research", "ats": "greenhouse", "board_token": "towerresearchcapital" },
+  { "name": "Graviton Research", "ats": "greenhouse", "board_token": "gravitonresearchcapital" },
+  { "name": "Thoughtworks", "ats": "ashby", "board_token": "thoughtworks" },
+  { "name": "Snowflake", "ats": "ashby", "board_token": "snowflake" },
+  { "name": "New Relic", "ats": "greenhouse", "board_token": "newrelic" },
+  { "name": "Commvault", "ats": "greenhouse", "board_token": "commvault" },
+  { "name": "Fastly", "ats": "greenhouse", "board_token": "fastly" },
+  { "name": "Adyen", "ats": "greenhouse", "board_token": "adyen" },
+  { "name": "Turing", "ats": "greenhouse", "board_token": "turing" }
 ]
