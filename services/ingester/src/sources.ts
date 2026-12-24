@@ -1,6 +1,6 @@
 // Fetchers for the public job-board APIs. None of these need a key.
 
-export type Ats = 'greenhouse' | 'lever' | 'ashby' | 'smartrecruiters' | 'kula' | 'workday';
+export type Ats = 'greenhouse' | 'lever' | 'ashby' | 'smartrecruiters' | 'kula' | 'workday' | 'himalayas';
 
 export interface Company {
   name: string;
@@ -22,6 +22,11 @@ export interface RawJob {
   salary_min: number | null;
   salary_max: number | null;
   salary_currency: string | null;
+  /** Job sites that list many employers (Himalayas): who is actually hiring. Boards leave these out. */
+  company_name?: string;
+  company_slug?: string;
+  /** The site says the level (Himalayas' "Entry-level"); used when the title doesn't. */
+  level_hint?: 'internship' | 'new_grad';
 }
 
 const UA = 'SwipeApply-Ingester/0.1';
@@ -336,6 +341,84 @@ async function workday(token: string, c?: Company): Promise<RawJob[]> {
   return out;
 }
 
+/* ---------------- Himalayas: remote jobs open to India, from many employers ----------------
+ * Their public search API (himalayas.app/api): entry-level, open to candidates in the country (worldwide roles
+ * included), AI-training gig work left out. Terms: the Apply link stays theirs, unchanged; the app shows
+ * "via Himalayas"; jobs that close are removed (the daily run marks anything not seen again as closed).
+ * Slow on purpose: one request every 1.5 s, and a 429 ends the walk for the day with what we have. */
+const HIM_GAP_MS = 1500;
+const HIM_MAX_PAGES = 60;
+/** At most this many roles per employer (newest first), so one company posting dozens can't fill the deck. */
+const HIM_PER_COMPANY = 5;
+/** Older than this, a remote listing is usually filled or stale. */
+const HIM_MAX_AGE_DAYS = 45;
+// Paid-per-task and commission work that slips through: not a first job.
+const HIM_GIG = /\b(reviewer|annotat\w*|rater|transcri\w*|survey|freelance|commission[- ]only|per hour|\/hr\b|hourly|gig|ugc creator|brand ambassador|mystery shopper)\b/i;
+
+export function himalayasLocation(restrictions: string[] | undefined): string {
+  const r = restrictions ?? [];
+  if (!r.length) return 'Remote (worldwide, open to India)';
+  if (r.length === 1 && /india/i.test(r[0])) return 'Remote, India';
+  return `Remote (open to India and ${r.length - 1} other ${r.length === 2 ? 'country' : 'countries'})`;
+}
+
+/** One Himalayas job → RawJob, or null when it isn't a real first job open to India. */
+export function himalayasJob(j: any): RawJob | null {
+  const r: string[] = j.locationRestrictions ?? [];
+  if (r.length && !r.some((x) => /india/i.test(x))) return null;
+  if (HIM_GIG.test(`${j.title} ${j.excerpt ?? ''}`)) return null;
+  if (!['Full Time', 'Intern'].includes(j.employmentType)) return null;
+  const annual = !j.salaryPeriod || j.salaryPeriod === 'annual';
+  return {
+    external_id: String(j.guid),
+    title: String(j.title).trim(),
+    location: himalayasLocation(r),
+    remote: true,
+    description: htmlToText(j.description ?? j.excerpt ?? ''),
+    apply_url: j.applicationLink,
+    posted_at: j.pubDate ? new Date(j.pubDate * 1000).toISOString() : null,
+    employment_type: j.employmentType ?? null,
+    salary_min: annual ? (j.minSalary ?? null) : null,
+    salary_max: annual ? (j.maxSalary ?? null) : null,
+    salary_currency: annual && (j.minSalary || j.maxSalary) ? (j.currency ?? null) : null,
+    company_name: String(j.companyName ?? '').trim() || undefined,
+    company_slug: j.companySlug ?? undefined,
+    level_hint: j.employmentType === 'Intern' ? 'internship' : 'new_grad',
+  };
+}
+
+async function himalayas(token: string): Promise<RawJob[]> {
+  const country = token || 'IN';
+  const seen = new Map<string, RawJob>();
+  for (let page = 1; page <= HIM_MAX_PAGES; page++) {
+    const url = `https://himalayas.app/jobs/api/search?country=${encodeURIComponent(country)}&seniority=Entry-level&ai_training=hide&sort=recent&page=${page}`;
+    const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' } });
+    if (res.status === 429) break; // their limit for the day: keep what we have
+    if (!res.ok) throw new Error(`${res.status} ${res.statusText} for ${url}`);
+    const jobs: any[] = (await res.json()).jobs ?? [];
+    if (!jobs.length) break;
+    for (const j of jobs) {
+      const job = himalayasJob(j);
+      if (job && job.apply_url) seen.set(job.external_id, job); // results can shift between pages
+    }
+    await new Promise((r) => setTimeout(r, HIM_GAP_MS));
+  }
+  return himalayasPick([...seen.values()]);
+}
+
+/** Fresh roles only, and a few per employer, newest first. */
+export function himalayasPick(jobs: RawJob[], now = Date.now()): RawJob[] {
+  const fresh = jobs
+    .filter((j) => !j.posted_at || now - Date.parse(j.posted_at) <= HIM_MAX_AGE_DAYS * 86_400_000)
+    .sort((a, b) => Date.parse(b.posted_at ?? '0') - Date.parse(a.posted_at ?? '0'));
+  const per = new Map<string, number>();
+  return fresh.filter((j) => {
+    const k = (j.company_slug ?? j.company_name ?? '').toLowerCase();
+    per.set(k, (per.get(k) ?? 0) + 1);
+    return per.get(k)! <= HIM_PER_COMPANY;
+  });
+}
+
 export const fetchers: Record<Ats, (token: string, company?: Company) => Promise<RawJob[]>> = {
   greenhouse,
   lever,
@@ -343,4 +426,5 @@ export const fetchers: Record<Ats, (token: string, company?: Company) => Promise
   smartrecruiters,
   kula,
   workday,
+  himalayas,
 };

@@ -28,6 +28,8 @@ interface Candidate {
   posted_at: string | null;
   signals: JobSignals | null;
   description: string | null;
+  /** Which board or job site it came from (company boards rank a step ahead of job sites). */
+  ats?: string;
 }
 
 Deno.serve(async (req) => {

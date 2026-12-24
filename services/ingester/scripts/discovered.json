@@ -1,0 +1,158 @@
+[
+  {
+    "name": "Upstox",
+    "ats": "smartrecruiters",
+    "board_token": "upstox",
+    "country": "in",
+    "jobs": 1,
+    "india": 1,
+    "fresher": 0,
+    "sample": []
+  },
+  {
+    "name": "Loop Health",
+    "ats": "smartrecruiters",
+    "board_token": "loophealth",
+    "country": "in",
+    "jobs": 1,
+    "india": 1,
+    "fresher": 0,
+    "sample": []
+  },
+  {
+    "name": "Nobroker",
+    "ats": "smartrecruiters",
+    "board_token": "nobroker",
+    "country": "in",
+    "jobs": 1,
+    "india": 1,
+    "fresher": 0,
+    "sample": []
+  },
+  {
+    "name": "Unacademy",
+    "ats": "smartrecruiters",
+    "board_token": "unacademy",
+    "country": "in",
+    "jobs": 3,
+    "india": 3,
+    "fresher": 1,
+    "sample": [
+      "Software Engineer, Backend"
+    ]
+  },
+  {
+    "name": "Instahyre",
+    "ats": "smartrecruiters",
+    "board_token": "instahyre",
+    "country": "in",
+    "jobs": 3,
+    "india": 3,
+    "fresher": 1,
+    "sample": [
+      "App dev"
+    ]
+  },
+  {
+    "name": "Tekion",
+    "ats": "ashby",
+    "board_token": "tekion",
+    "jobs": 45,
+    "india": 20,
+    "fresher": 0,
+    "sample": []
+  },
+  {
+    "name": "Tower Research",
+    "ats": "greenhouse",
+    "board_token": "towerresearchcapital",
+    "jobs": 89,
+    "india": 14,
+    "fresher": 2,
+    "sample": [
+      "HR Intern",
+      "Intern"
+    ]
+  },
+  {
+    "name": "Graviton Research",
+    "ats": "greenhouse",
+    "board_token": "gravitonresearchcapital",
+    "jobs": 18,
+    "india": 9,
+    "fresher": 0,
+    "sample": []
+  },
+  {
+    "name": "Thoughtworks",
+    "ats": "ashby",
+    "board_token": "thoughtworks",
+    "jobs": 45,
+    "india": 1,
+    "fresher": 0,
+    "sample": []
+  },
+  {
+    "name": "Snowflake",
+    "ats": "ashby",
+    "board_token": "snowflake",
+    "jobs": 398,
+    "india": 10,
+    "fresher": 0,
+    "sample": []
+  },
+  {
+    "name": "New Relic",
+    "ats": "greenhouse",
+    "board_token": "newrelic",
+    "jobs": 35,
+    "india": 4,
+    "fresher": 0,
+    "sample": []
+  },
+  {
+    "name": "Commvault",
+    "ats": "greenhouse",
+    "board_token": "commvault",
+    "jobs": 52,
+    "india": 8,
+    "fresher": 0,
+    "sample": []
+  },
+  {
+    "name": "Fastly",
+    "ats": "greenhouse",
+    "board_token": "fastly",
+    "jobs": 49,
+    "india": 1,
+    "fresher": 0,
+    "sample": []
+  },
+  {
+    "name": "LinkedIn",
+    "ats": "lever",
+    "board_token": "linkedin",
+    "jobs": 23,
+    "india": 14,
+    "fresher": 0,
+    "sample": []
+  },
+  {
+    "name": "Adyen",
+    "ats": "greenhouse",
+    "board_token": "adyen",
+    "jobs": 194,
+    "india": 2,
+    "fresher": 0,
+    "sample": []
+  },
+  {
+    "name": "Turing",
+    "ats": "greenhouse",
+    "board_token": "turing",
+    "jobs": 31,
+    "india": 8,
+    "fresher": 0,
+    "sample": []
+  }
+]

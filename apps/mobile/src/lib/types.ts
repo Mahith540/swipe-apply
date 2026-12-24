@@ -9,7 +9,7 @@ export type AppStatus =
 export interface Job {
   id: string;
   company_name: string;
-  ats: 'greenhouse' | 'lever' | 'ashby' | 'smartrecruiters' | 'kula' | 'workday';
+  ats: 'greenhouse' | 'lever' | 'ashby' | 'smartrecruiters' | 'kula' | 'workday' | 'himalayas';
   title: string;
   level: JobLevel;
   location: string | null;

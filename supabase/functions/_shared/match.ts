@@ -261,7 +261,8 @@ export function scoreJob(job: JobLike & { company_name?: string }, me: Seeker): 
 
   const wantsCities = me.locations?.length ? me.locations : null;
   const inCity = wantsCities && job.location ? wantsCities.find((c) => cityMatches(c, job.location!)) : undefined;
-  const outOfArea = !!wantsCities && !!job.location && !inCity && !(job.remote && me.remoteOk);
+  // A remote job is done from wherever the student lives, so it's never "outside your cities".
+  const outOfArea = !!wantsCities && !!job.location && !inCity && !job.remote;
   // Work authorization. With countries known: a job elsewhere needs a visa. Otherwise fall back to the old US flag.
   const canWork = me.workCountries?.length ? me.workCountries : null;
   const where = canWork ? jobCountries(job.location) : [];
