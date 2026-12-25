@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseResume } from './parseResume.ts';
-import { resumeHtml } from './resumeHtml.ts';
+import { headingCase, resumeHtml } from './resumeHtml.ts';
 
 const r = parseResume(`ASHA RAO
 asha@example.com | +91 90000 00000 | Pune, Maharashtra | github.com/asha-rao
@@ -62,4 +62,18 @@ test('the page shrinks its type to fit one A4 page (the iPhone clips a second pa
   assert.match(html, /body \{[^}]*width: 523pt;/);
   assert.match(html, /font-size: calc\(9\.4pt \* var\(--f\)\)/);
   assert.match(html, /<script>\(function\(\)\{[^<]*setProperty\('--f'/);
+});
+
+test('headings print in one style, however the resume wrote them', () => {
+  assert.equal(headingCase('TECHNICAL SKILLS'), 'Technical Skills');
+  assert.equal(headingCase('CERTIFICATIONS & ACHIEVEMENTS'), 'Certifications & Achievements');
+  assert.equal(headingCase('Projects:'), 'Projects');
+  assert.equal(headingCase('Work experience'), 'Work Experience');
+  assert.equal(headingCase('Positions of Responsibility'), 'Positions of Responsibility');
+  assert.equal(headingCase('AI and ML Projects'), 'AI and ML Projects');
+});
+
+test('a project\'s date prints on its title line', () => {
+  const html = resumeHtml({ ...r, projects: [{ name: 'MediQueue', stack: [], dates: 'Jan 2025', bullets: ['Built it.'] }] }, []);
+  assert.match(html, /MediQueue<\/span><\/div><div class="r">Jan 2025<\/div>/);
 });

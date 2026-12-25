@@ -36,12 +36,30 @@ const PAGE_H = 842 - PAGE_MARGINS.top - PAGE_MARGINS.bottom; // printable A4 hei
 /**
  * One page, always. The iPhone's PDF maker clips anything past the first page instead of starting a
  * second, so a long resume lost its last section (often Certifications). Before printing, this steps the
- * type down (to 82% at most) until the page fits; if even that is not enough the page is left at full
+ * type down (to 78% at most, about 7.8 pt) until the page fits; if even that is not enough the page is left at full
  * size so the browser can paginate where it does.
  */
 const FIT_SCRIPT = `(function(){try{var b=document.body,r=document.documentElement,lim=${PAGE_H}*4/3*0.98,f=1;
-while(b.scrollHeight>lim&&f>0.83){f=Math.round((f-0.02)*100)/100;r.style.setProperty('--f',f);}
+while(b.scrollHeight>lim&&f>0.79){f=Math.round((f-0.02)*100)/100;r.style.setProperty('--f',f);}
 if(b.scrollHeight>lim)r.style.setProperty('--f',1);}catch(e){}})();`;
+
+const SMALL_WORDS = new Set(['and', 'of', 'the', 'in', 'for', 'to', 'on', 'at', 'a', 'an', '&']);
+/**
+ * Headings in one style whatever the resume wrote: "TECHNICAL SKILLS" and "Technical skills" both print as
+ * "Technical Skills" in small capitals. Short all-capital words that are names (AI, ML, IIT) stay as they are.
+ */
+export function headingCase(s: string): string {
+  const t = s.replace(/\s+/g, ' ').trim().replace(/:$/, '');
+  return t
+    .split(' ')
+    .map((w, i) => {
+      const lower = w.toLowerCase();
+      if (i > 0 && SMALL_WORDS.has(lower)) return lower;
+      if (/^[A-Z]{2,3}s?$/.test(w) && !/^(AND|OF|THE|FOR)$/.test(w) && t !== t.toUpperCase()) return w;
+      return lower.charAt(0).toUpperCase() + lower.slice(1);
+    })
+    .join(' ');
+}
 
 export function resumeHtml(r: ParsedResume, matched: string[], opts: { printerMargins?: boolean } = {}): string {
   // Bold the skills this job asks for wherever they appear, in one pass so tags never nest.
@@ -101,7 +119,8 @@ export function resumeHtml(r: ParsedResume, matched: string[], opts: { printerMa
   body.projects = r.projects
     .map((p) => {
       const stack = p.stackText ?? p.stack.join(', ');
-      return `<div class="entry">${row(`<span class="org">${esc(p.name)}</span>`, p.note ? `<b>${esc(p.note)}</b>` : '')}
+      const right = [p.note ? `<b>${esc(p.note)}</b>` : '', p.dates ? esc(p.dates) : ''].filter(Boolean).join(' · ');
+      return `<div class="entry">${row(`<span class="org">${esc(p.name)}</span>`, right)}
         ${stack ? `<div class="sub"><i>${hi(stack)}</i></div>` : ''}
         ${bullets(p.bullets)}</div>`;
     })
@@ -115,7 +134,8 @@ export function resumeHtml(r: ParsedResume, matched: string[], opts: { printerMa
   for (const k of ['summary', 'education', 'skills', 'experience', 'projects', ...(r.extras ?? []).map((x) => x.section)]) {
     if (!order.includes(k)) order.push(k);
   }
-  const title = (k: string) => r.headings?.[k] ?? (r.extras ?? []).find((x) => x.section === k)?.title ?? DEFAULT_TITLES[k] ?? k;
+  const title = (k: string) =>
+    headingCase(r.headings?.[k] ?? (r.extras ?? []).find((x) => x.section === k)?.title ?? DEFAULT_TITLES[k] ?? k);
   const sections = order
     .filter((k, i) => body[k] && order.indexOf(k) === i)
     .map((k) => `<section><h2>${esc(title(k))}</h2>${body[k]}</section>`)
@@ -128,21 +148,21 @@ export function resumeHtml(r: ParsedResume, matched: string[], opts: { printerMa
     :root { color-scheme: light; --f: 1; }
     html { -webkit-text-size-adjust: 100%; background: #fff; }
     body { font-family: Charter, 'Bitstream Charter', 'Palatino Linotype', Palatino, Georgia, 'Times New Roman', serif;
-      color: #111; background: #fff; font-size: calc(9.4pt * var(--f)); line-height: 1.24; margin: 0; width: ${PAGE_W}pt; }
+      color: #111; background: #fff; font-size: calc(10pt * var(--f)); line-height: 1.25; margin: 0; width: ${PAGE_W}pt; }
     .accent, .org, h1, h2, .sl, .lab { color: #2b2f8f; }
     header { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; }
     header .r { text-align: right; }
-    h1 { font-size: calc(19pt * var(--f)); font-weight: 700; margin: 0 0 1px; letter-spacing: 0.2px; }
+    h1 { font-size: calc(20pt * var(--f)); font-weight: 700; margin: 0 0 1px; letter-spacing: 0.2px; }
     u { text-decoration: underline; text-underline-offset: 1.5px; text-decoration-thickness: 0.5px; }
-    h2 { font-size: calc(11.5pt * var(--f)); font-weight: 400; font-variant: small-caps; letter-spacing: 0.4px;
+    h2 { font-size: calc(12pt * var(--f)); font-weight: 400; font-variant: small-caps; letter-spacing: 0.4px;
       border-bottom: 0.8px solid #111; margin: 8px 0 3px; padding-bottom: 1px; break-after: avoid; page-break-after: avoid; }
     .entry { margin-top: 3px; }
     .row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; break-after: avoid; page-break-after: avoid; }
     .row .l { flex: 1 1 auto; min-width: 0; }
     .row .r { flex: 0 0 auto; white-space: nowrap; text-align: right; }
     .org { font-weight: 700; }
-    .sub { font-size: calc(9pt * var(--f)); }
-    .detail { font-size: calc(8.8pt * var(--f)); font-style: italic; }
+    .sub { font-size: calc(9.6pt * var(--f)); }
+    .detail { font-size: calc(9.4pt * var(--f)); font-style: italic; }
     .detail .lab { font-weight: 700; color: #111; }
     .skills { display: grid; grid-template-columns: max-content 1fr; column-gap: 14px; row-gap: 1px; }
     .sl { font-weight: 700; }

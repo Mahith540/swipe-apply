@@ -33,6 +33,8 @@ export interface Project {
   stackText?: string | null;
   /** Text after a link label on the title line, e.g. "ISF Dubai 2025 Finalist (top of 10,000+)". */
   note?: string | null;
+  /** "Jan 2025", as written on the title line. */
+  dates?: string | null;
   bullets: string[];
 }
 export interface SkillGroup {
@@ -49,9 +51,10 @@ export interface ExtraSection {
 }
 /**
  * Bumped when the parser starts keeping something it used to drop, so the app can re-read resumes parsed by an
- * older version (2: certifications and other sections, headings, course lines, durations, project notes).
+ * older version (2: certifications and other sections, headings, course lines, durations, project notes;
+ * 3: points on resumes whose PDF drops the "•", wrapped lines joined back, project dates).
  */
-export const PARSER_VERSION = 2;
+export const PARSER_VERSION = 3;
 
 export interface ParsedResume {
   version: number;
@@ -84,7 +87,7 @@ const DATE = `(?:(?:${MONTH}\\s+)?(?:19|20)\\d{2}|present|current|now|ongoing)`;
 const RANGE_RE = new RegExp(`(${DATE})\\s*(?:-|–|—|to)\\s*(${DATE})`, 'i');
 const SINGLE_DATE_END_RE = new RegExp(`(?:expected\\s+)?(?:${MONTH}\\s+)?(?:19|20)\\d{2}\\s*$`, 'i');
 const DURATION_RE = /\(\s*\d+\+?\s*(?:months?|mos?|years?|yrs?)\s*\)/i;
-const BULLET_RE = /^\s*[•·▪◦●○■□➢►▸\-*–]\s*/;
+const BULLET_RE = /^\s*[•·▪◦●○■□➢►▸\-*–‣⁃◆◇♦❖➤→»✓✔\uf0b7\uf0a7\uf076\uf0d8\uf0fc]\s*/;
 const EMAIL_RE = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/;
 const PHONE_RE = /\+?\(?\d[\d\s().-]{7,}\d/g;
 /** First phone-looking run with 10–15 digits (so years and date ranges don't count). */
@@ -199,12 +202,29 @@ function takeDates(line: string): { rest: string; dates: string | null } {
 
 const hasDates = (l: string) => RANGE_RE.test(l) || (SINGLE_DATE_END_RE.test(l) && !isBullet(l));
 
-/** Joins wrapped lines back onto the bullet they belong to. */
+/**
+ * How long a line gets before the PDF wraps it: lines about this long that don't end a sentence carry on in the
+ * next line. Set from the resume itself in parseResume (most lines in the body run to the right margin).
+ */
+let wrapAt = 90;
+const wrapped = (raw: string) => raw.length >= wrapAt && !/[.!?]$/.test(raw.trim());
+/** The rest of the line before it, not a new point: it starts mid-sentence, or the line before ran to the margin. */
+const continues = (l: string, prevRaw: string) => /^[a-z(&,%]/.test(l) || wrapped(prevRaw);
+
+/**
+ * An entry's points, with wrapped lines joined back on. Many PDFs drop the "•" (Word and LaTeX often draw it as a
+ * picture), so when no line has one, each line is a point of its own unless it continues the line before.
+ */
 function collectBullets(lines: string[]): string[] {
   const out: string[] = [];
+  const marked = lines.some(isBullet);
+  let prevRaw = '';
   for (const l of lines) {
     if (isBullet(l)) out.push(stripBullet(l));
-    else if (out.length) out[out.length - 1] = clean(`${out[out.length - 1]} ${l}`);
+    else if (!out.length) out.push(clean(l)); // a line before the first point is kept, not dropped
+    else if (marked || continues(l, prevRaw)) out[out.length - 1] = clean(`${out[out.length - 1]} ${l}`);
+    else out.push(clean(l));
+    prevRaw = l;
   }
   return out.filter(Boolean);
 }
@@ -213,11 +233,14 @@ function collectBullets(lines: string[]): string[] {
 function listItems(lines: string[]): string[] {
   const out: string[] = [];
   let lastWasBullet = false;
+  let prevRaw = '';
   for (const l of lines) {
     if (isBullet(l)) { out.push(stripBullet(l)); lastWasBullet = true; }
     else if (lastWasBullet && out.length && /^[a-z(&,]/.test(l)) out[out.length - 1] = clean(`${out[out.length - 1]} ${l}`);
     else if (lastWasBullet && out.length && !/[.!?)]$/.test(out[out.length - 1])) out[out.length - 1] = clean(`${out[out.length - 1]} ${l}`);
+    else if (!lastWasBullet && out.length && continues(l, prevRaw)) out[out.length - 1] = clean(`${out[out.length - 1]} ${l}`);
     else { out.push(clean(l)); lastWasBullet = false; }
+    prevRaw = l;
   }
   return out.filter(Boolean);
 }
@@ -247,12 +270,26 @@ function expandItem(item: string): string[] {
   return [c ?? item];
 }
 
+/**
+ * A project's name on a resume without bullet marks: short, no sentence punctuation at the end, not starting the
+ * way points do ("Built…", "Designed…"), and not the wrapped end of the line before.
+ */
+function projectTitle(l: string, prevRaw: string): boolean {
+  if (wrapped(prevRaw) || l.length > 60 || l.split(/\s+/).length > 8) return false;
+  if (/[.!?,;:]$/.test(l) || !/^[A-Z0-9]/.test(l)) return false;
+  return !/^([A-Z][a-z]+ed|Built|Led|Wrote|Ran|Made|Won|Set up|Ship(ped)?|Using|Used)\b/.test(l);
+}
+
 /* ------------------------------------------------------------------ main */
 
 export function parseResume(raw: string): ParsedResume {
   const text = raw.replace(/\r/g, '').replace(/ /g, ' ').replace(/[ \t]+/g, ' ');
   const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
   const warnings: string[] = [];
+  // Where this resume's lines wrap: a bit under its longest lines (the 90th percentile, so one stray long line
+  // doesn't set it), and never below 60 characters, so short lines are never taken for wrapped ones.
+  const lens = lines.map((l) => l.length).sort((a, b) => a - b);
+  wrapAt = Math.max(60, Math.round((lens[Math.floor(lens.length * 0.9)] ?? 90) * 0.82));
 
   if (text.replace(/\s/g, '').length < 200) {
     warnings.push('Very little text came out of this PDF. If it is a scanned image, export it again as a text PDF.');
@@ -391,12 +428,29 @@ export function parseResume(raw: string): ParsedResume {
 
   // 6. Projects.
   const projects: Project[] = [];
-  for (const l of sections.projects ?? []) {
+  const projLines = sections.projects ?? [];
+  // No "•" anywhere in the section: points are told from project titles by their shape (see projectTitle).
+  const projMarked = projLines.some(isBullet);
+  let prevRaw = '';
+  for (const l of projLines) {
+    const before = prevRaw;
+    prevRaw = l;
     if (isBullet(l)) {
       projects.at(-1)?.bullets.push(stripBullet(l));
       continue;
     }
     const p = projects.at(-1);
+    if (p && !projMarked) {
+      const titleLike = /\s[|–—]\s|\s-\s/.test(l) || hasDates(l) || /github\.com|gitlab\.com/i.test(l) || projectTitle(l, before);
+      const items0 = splitList(l);
+      const stackLike = !p.bullets.length && !p.stack.length && items0.length >= 2 &&
+        items0.filter((i) => canonicalSkill(i.replace(/\s+\d[\d.]*$/, '')) || canonicalSkill(i)).length >= Math.ceil(items0.length / 3);
+      if (!titleLike && !stackLike) {
+        if (p.bullets.length && continues(l, before)) p.bullets[p.bullets.length - 1] = clean(`${p.bullets[p.bullets.length - 1]} ${l}`);
+        else p.bullets.push(clean(l));
+        continue;
+      }
+    }
     if (p && p.bullets.length) {
       // Wrapped bullet line vs. a new project title: titles start uppercase and the bullet before ended a sentence.
       // Most Indian resumes don't end bullets with a full stop, so a "Name | Stack" or dated line is always a new title.
@@ -415,14 +469,14 @@ export function parseResume(raw: string): ParsedResume {
       continue;
     }
     // "CampusCart – Marketplace | React, Node.js, PostgreSQL": the name, then its stack after the bar.
-    const titleText = takeDates(l).rest;
+    const { rest: titleText, dates: projDates } = takeDates(l);
     // "| GitHub ISF Dubai 2025 Finalist": the label is a link we can't carry over; the words after it are kept.
     const note = clean(titleText.match(LINK_LABEL_RE)?.[2] ?? '') || null;
     const [head, ...tail] = dropLinkLabels(titleText).split(/\s+\|\s+/);
     const tailItems = splitList(tail.join(', '));
     const tailKnown = tailItems.filter((i) => canonicalSkill(i));
     const stack = tailItems.length && tailKnown.length >= Math.ceil(tailItems.length / 3) ? tailItems : [];
-    projects.push({ name: clean(head), stack, stackText: stack.length ? clean(tail.join(' | ')) : null, note, bullets: [] });
+    projects.push({ name: clean(head), stack, stackText: stack.length ? clean(tail.join(' | ')) : null, note, dates: projDates, bullets: [] });
   }
 
   // 7. Skills: the skills section first, then project stacks, then well-known skills mentioned anywhere.
