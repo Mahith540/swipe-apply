@@ -1,7 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import Animated, { FadeIn, FadeInDown, ZoomIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -20,6 +20,9 @@ import {
   formPageUrl,
   isDraftable,
   missingCount,
+  PAGE_SCAN_SCRIPT,
+  pageFillCall,
+  pageQuestions,
   planAnswers,
   resumeHtml,
   resumePdfBase64,
@@ -31,6 +34,7 @@ import {
   type FillItem,
   type FormQuestion,
   type FormTarget,
+  type PageField,
 } from '../../lib/guided';
 import { success, tick } from '../../lib/haptics';
 import { fetchResume, type Resume } from '../../lib/resume';
@@ -73,7 +77,9 @@ export default function GuidedApply() {
   const [error, setError] = useState<string | null>(null);
   const [jobForm, setJobForm] = useState<JobForm | null>(null);
   const [formChecked, setFormChecked] = useState(false);
-  const [form, setForm] = useState<{ url: string; script: string } | null>(null);
+  // page: a form we only see once the student reaches it on the site (Kula, SmartRecruiters…).
+  const [form, setForm] = useState<{ url: string; script: string; page?: boolean } | null>(null);
+  const resumeFile = useRef<{ base64: string; name: string; type: string } | null>(null);
   /** Claude's drafts for the form's open questions, by question key: text, or 'busy' while it writes. */
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   // Why a draft couldn't be written (out of credits, daily limit…), shown on its row instead of a silent blank.
@@ -205,6 +211,9 @@ export default function GuidedApply() {
   const c = inkFor(job.company_name);
   const sent = SENT.includes(app.status);
   const left = plan ? stillNeeded(plan).length : missingCount(sheet);
+  // No form we can read ahead (Kula, SmartRecruiters…): fill it on their page once the student gets there.
+  // Workday asks them to make an account first, so that one stays manual.
+  const PAGE_FILL = CAN_FILL && formChecked && !jobForm && job.ats !== 'workday';
 
   const report = async (status: AppStatus) => {
     setBusy(status);
@@ -236,16 +245,66 @@ export default function GuidedApply() {
     setOpened(true);
   };
 
+  const makeResumeFile = async () => {
+    if (!tailored) return null;
+    const name = (tailored.resume.name ?? 'Resume').replace(/[^\p{L}\p{N}]+/gu, '_');
+    return {
+      base64: await resumePdfBase64(resumeHtml(tailored.resume, tailored.matched, { printerMargins: Platform.OS === 'ios' })),
+      name: `${name}_${job.company_name.replace(/[^\p{L}\p{N}]+/gu, '_')}.pdf`,
+      type: 'application/pdf',
+    };
+  };
+
+  // Their page in the app (Kula, SmartRecruiters…): the student taps the site's own Apply, and when the form
+  // appears we read it, answer it like any other form, and type the answers in.
+  const openOnPage = async () => {
+    setBusy('form');
+    setError(null);
+    try {
+      resumeFile.current = await makeResumeFile();
+      if (app.status !== 'needs_user') {
+        reportApplication(app.id, 'needs_user')
+          .then(() => {
+            setApp((a) => (a ? { ...a, status: 'needs_user', method: 'guided' } : a));
+            bus.emit('ledger');
+          })
+          .catch(() => {});
+      }
+      setForm({ url: job.apply_url, script: PAGE_SCAN_SCRIPT, page: true });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const answerPage = async (fields: PageField[]): Promise<string | null> => {
+    const items = planAnswers({ questions: pageQuestions(fields), jobLocation: job.location, sheet, bank, workCountries: profile?.work_countries ?? [] });
+    // Open questions ("Why Cashfree?"): written from their resume and this job, as on the other forms. Their
+    // own saved answer always wins. A few at most, and never more than half a minute.
+    const open = items.filter((i) => isDraftable(i) && i.saveKey && !bank[i.saveKey]).slice(0, 5);
+    if (parsed && open.length) {
+      const timeout = new Promise<null>((r) => setTimeout(() => r(null), 30_000));
+      await Promise.all(
+        open.map((i) =>
+          Promise.race([draftAnswer(job.id, i.label), timeout])
+            .then((text) => {
+              if (text) Object.assign(i, { value: text, source: 'written' });
+            })
+            .catch(() => {}), // left for the student
+        ),
+      );
+    }
+    return items.some((i) => i.value != null || i.role === 'resume') ? pageFillCall(items, resumeFile.current) : null;
+  };
+
   // Fill the real form in the app: tailored PDF attached, answers typed in. The student taps Submit.
   const openFilled = async () => {
     if (!jobForm || !plan) return;
     setBusy('form');
     setError(null);
     try {
-      const name = (tailored?.resume.name ?? 'Resume').replace(/[^\p{L}\p{N}]+/gu, '_');
-      const file = tailored
-        ? { base64: await resumePdfBase64(resumeHtml(tailored.resume, tailored.matched, { printerMargins: Platform.OS === 'ios' })), name: `${name}_${job.company_name.replace(/[^\p{L}\p{N}]+/gu, '_')}.pdf`, type: 'application/pdf' }
-        : null;
+      const file = await makeResumeFile();
       if (app.status !== 'needs_user') {
         reportApplication(app.id, 'needs_user')
           .then(() => {
@@ -390,6 +449,8 @@ export default function GuidedApply() {
               ? 'Tell us when you hear back, so your ledger stays true.'
               : plan && CAN_FILL
                 ? `Opens ${job.company_name}'s own form with your answers and tailored resume already in. Check it, tick what's yours to tick, tap Submit.`
+                : PAGE_FILL
+                  ? `Opens ${job.company_name}'s job page in the app. Tap their Apply button; when the form opens we fill in your details and tailored resume. Check it, tap Submit.`
                 : `Opens ${job.company_name}'s own application page. Attach the PDF, paste the answers, submit.`
           }
         >
@@ -398,7 +459,16 @@ export default function GuidedApply() {
               <InkButton label="Open the form, filled in" sub="you review · you tap submit" busy={busy === 'form'} onPress={openFilled} />
             </View>
           )}
-          {!sent && plan && CAN_FILL ? (
+          {!sent && PAGE_FILL && (
+            <View style={{ flexDirection: 'row', marginBottom: 12 }}>
+              <InkButton label="Apply in the app, filled in" sub="tap their apply · we fill the form" busy={busy === 'form'} onPress={openOnPage} />
+            </View>
+          )}
+          {!sent && PAGE_FILL ? (
+            <Pressable onPress={openForm} hitSlop={8} style={{ alignSelf: 'flex-start' }}>
+              <Mono color={p.inkSoft} style={{ textTransform: 'none' }}>Or open it blank in the browser →</Mono>
+            </Pressable>
+          ) : !sent && plan && CAN_FILL ? (
             <Pressable onPress={openForm} hitSlop={8} style={{ alignSelf: 'flex-start' }}>
               <Mono color={p.inkSoft} style={{ textTransform: 'none' }}>Or open it blank in the browser →</Mono>
             </Pressable>
@@ -445,6 +515,7 @@ export default function GuidedApply() {
           url={form.url}
           script={form.script}
           company={job.company_name}
+          onFields={form.page ? answerPage : undefined}
           onSubmitted={() => report('applied')}
           onClose={() => {
             setForm(null);

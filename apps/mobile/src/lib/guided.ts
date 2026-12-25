@@ -23,6 +23,7 @@ export {
 export { canFill, fetchFormQuestions, formPageUrl, parseFormUrl } from '../../../../supabase/functions/_shared/forms.ts';
 export { buildFormFillScript } from '../../../../supabase/functions/_shared/formFill.ts';
 export { type FillMessage } from '../../../../supabase/functions/_shared/greenhouseFill.ts';
+export { PAGE_SCAN_SCRIPT, pageFillCall, pageQuestions, type PageField, type PageMessage } from '../../../../supabase/functions/_shared/pageFill.ts';
 export { isDraftable } from '../../../../supabase/functions/_shared/draft.ts';
 export { PAGE_MARGINS, resumeHtml } from '../../../../supabase/functions/_shared/resumeHtml.ts';
 import { PAGE_MARGINS } from '../../../../supabase/functions/_shared/resumeHtml.ts';
