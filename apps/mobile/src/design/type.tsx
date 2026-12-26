@@ -3,9 +3,8 @@ import { font, usePaper } from './tokens';
 
 type P = TextProps & { color?: string; size?: number; style?: TextStyle | TextStyle[] };
 
-const make =
-  (family: string, base: TextStyle) =>
-  ({ color, size, style, ...rest }: P) => {
+const make = (family: string, base: TextStyle) =>
+  function Type({ color, size, style, ...rest }: P) {
     const p = usePaper();
     return (
       <Text

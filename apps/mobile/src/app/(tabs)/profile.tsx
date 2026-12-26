@@ -1,15 +1,17 @@
-import { streamLabel } from '../../lib/fit';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import Animated, { useAnimatedStyle, withSpring } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { DeleteAccount } from '../../components/DeleteAccount';
+import { Notice } from '../../components/Notice';
 import { TAB_BAR_SPACE } from '../../components/TabBar';
 import { alpha, Motif } from '../../design/Motif';
 import { font, ink, usePaper } from '../../design/tokens';
 import { Body, Display, Mono, MonoBold, Serif } from '../../design/type';
 import { fetchProfile, updateProfile } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
+import { streamLabel } from '../../lib/fit';
 import { tick } from '../../lib/haptics';
 import { fetchResume, type Resume } from '../../lib/resume';
 import { isDemo, supabase } from '../../lib/supabase';
@@ -23,30 +25,43 @@ export default function You() {
   const { session } = useAuth();
   const [me, setMe] = useState<Profile | null>(null);
   const [name, setName] = useState('');
+  const [error, setError] = useState<string | null>(null);
 
   const [resume, setResume] = useState<Resume | null | undefined>(undefined);
 
   // Refetch on focus: confirming a resume proof updates name, class year and skills.
-  useFocusEffect(
-    useCallback(() => {
-      fetchProfile()
-        .then((x) => {
-          setMe(x);
-          setName(x.full_name ?? '');
-        })
-        .catch(() => {});
-      fetchResume()
-        .then(setResume)
-        .catch(() => setResume(null));
-    }, []),
-  );
+  const load = useCallback(() => {
+    fetchProfile()
+      .then((x) => {
+        setMe(x);
+        setName(x.full_name ?? '');
+        setError(null);
+      })
+      .catch(() => setError('Couldn’t load your details. Check your connection.'));
+    fetchResume()
+      .then(setResume)
+      .catch(() => setResume(null));
+  }, []);
+  useFocusEffect(load);
 
-  if (!me) return <View style={{ flex: 1, backgroundColor: p.paper }} />;
+  if (!me)
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: p.paper, padding: 18 }} edges={['top']}>
+        {error && <Notice text={error} action="retry" onAction={load} />}
+      </SafeAreaView>
+    );
 
   const save = (patch: Partial<Profile>) => {
     tick();
-    setMe({ ...me, ...patch });
-    updateProfile(patch).catch(() => {});
+    const before = Object.fromEntries(Object.keys(patch).map((k) => [k, me[k as keyof Profile]])) as Partial<Profile>;
+    setMe((m) => m && { ...m, ...patch });
+    setError(null);
+    updateProfile(patch).catch(() => {
+      // Show what is really saved, not what they tapped.
+      setMe((m) => m && { ...m, ...before });
+      if ('full_name' in before) setName(before.full_name ?? '');
+      setError('That change didn’t save. Check your connection and try again.');
+    });
   };
   const toggleLevel = (l: JobLevel) => {
     const has = me.job_levels.includes(l);
@@ -64,6 +79,7 @@ export default function You() {
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: p.paper }} edges={['top']}>
       <ScrollView contentContainerStyle={{ padding: 18, paddingBottom: TAB_BAR_SPACE + 40, gap: 26 }} keyboardShouldPersistTaps="handled">
+        {error && <Notice text={error} action="retry" onAction={load} />}
         {/* press pass */}
         <View style={[styles.pass, { backgroundColor: ink.blue.bg }]}>
           <View style={styles.passArt}>
@@ -79,7 +95,8 @@ export default function You() {
           <TextInput
             value={name}
             onChangeText={setName}
-            onBlur={() => save({ full_name: name.trim() || null })}
+            onBlur={() => (name.trim() || null) !== me.full_name && save({ full_name: name.trim() || null })}
+            maxLength={120}
             placeholder="Your name"
             placeholderTextColor={alpha(ink.blue.on, 0.5)}
             style={[styles.nameInput, { color: ink.blue.on, fontFamily: font.display }]}
@@ -142,6 +159,7 @@ export default function You() {
             <MonoBold color={p.dark ? ink.pink.bg : p.ink}>sign out</MonoBold>
           </Pressable>
         )}
+        {!isDemo && <DeleteAccount />}
       </ScrollView>
     </SafeAreaView>
   );

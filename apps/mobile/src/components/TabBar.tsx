@@ -38,9 +38,12 @@ export function TabBar({ state, navigateToTab }: BottomTabBarProps) {
     }
   }, [state.index, slots, mx, mw]);
 
-  useEffect(() => {
+  // Opening a tab clears its count (state adjusted while rendering, so the old number never flashes).
+  const [wasActive, setWasActive] = useState(active);
+  if (wasActive !== active) {
+    setWasActive(active);
     setUnseen((u) => (u[active] ? { ...u, [active]: 0 } : u));
-  }, [active]);
+  }
 
   useEffect(
     () =>

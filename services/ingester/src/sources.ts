@@ -29,25 +29,58 @@ export interface RawJob {
   level_hint?: 'internship' | 'new_grad';
 }
 
+/**
+ * What a source gave us. `partial` = it was cut short (rate limit, some postings unreadable), so a job missing
+ * from it may well still be open and must not be closed on this run alone.
+ */
+export type Fetched = RawJob[] & { partial?: boolean };
+const partial = (jobs: RawJob[], cut: boolean): Fetched => (cut ? Object.assign(jobs, { partial: true }) : jobs);
+
 const UA = 'SwipeApply-Ingester/0.1';
+const TIMEOUT_MS = 30_000;
+
+/** One request with a time limit; a dropped connection or a server error gets one more try. */
+async function request(url: string, init: RequestInit = {}): Promise<Response> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const res = await fetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS), headers: { 'User-Agent': UA, ...init.headers } });
+      if (res.status < 500 || attempt) return res;
+      await res.body?.cancel();
+    } catch (e) {
+      if (attempt) throw e;
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+}
 
 async function getJson(url: string): Promise<any> {
-  const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' } });
+  const res = await request(url, { headers: { Accept: 'application/json' } });
   if (!res.ok) throw new Error(`${res.status} ${res.statusText} for ${url}`);
   return res.json();
 }
 
 const ENTITIES: Record<string, string> = {
-  '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&nbsp;': ' ',
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“',
+  ndash: '–', mdash: '—', bull: '•', middot: '·', hellip: '…', trade: '™', reg: '®', copy: '©', rarr: '→', eacute: 'é',
 };
+const decodeEntities = (s: string) =>
+  s.replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|([a-z]+));/gi, (m, dec, hex, name) => {
+    if (name) return ENTITIES[name] ?? ENTITIES[name.toLowerCase()] ?? m;
+    const code = dec ? Number(dec) : parseInt(hex, 16);
+    if (code === 160) return ' ';
+    return code >= 32 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : ' ';
+  });
 
 export function htmlToText(html: string): string {
-  const decoded = html.replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (m) => ENTITIES[m] ?? m);
-  return decoded
+  // Twice on purpose: Greenhouse sends its HTML escaped, with entities of its own inside.
+  const decoded = decodeEntities(html);
+  return decodeEntities(
+    decoded
+    .replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, '')
     .replace(/<(br|\/p|\/li|\/h\d)[^>]*>/gi, '\n')
     .replace(/<li[^>]*>/gi, '• ')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (m) => ENTITIES[m] ?? m)
+    .replace(/<\/?[a-z!][^>]*>/gi, ''),
+  )
     .replace(/[ \t]+/g, ' ')
     .replace(/\n\s*\n+/g, '\n\n')
     .trim();
@@ -123,7 +156,7 @@ async function ashby(token: string): Promise<RawJob[]> {
 const SR_SENIOR = new Set(['mid_senior_level', 'director', 'executive']);
 const SR_MAX_DETAILS = 300;
 
-async function smartrecruiters(token: string, c?: Company): Promise<RawJob[]> {
+async function smartrecruiters(token: string, c?: Company): Promise<Fetched> {
   const base = `https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(token)}/postings`;
   const list: any[] = [];
   for (let offset = 0; offset < 2000; offset += 100) {
@@ -131,14 +164,19 @@ async function smartrecruiters(token: string, c?: Company): Promise<RawJob[]> {
     list.push(...(page.content ?? []));
     if (!page.content?.length || list.length >= (page.totalFound ?? 0)) break;
   }
-  const wanted = list.filter((p) => !SR_SENIOR.has(p.experienceLevel?.id)).slice(0, SR_MAX_DETAILS);
+  const eligible = list.filter((p) => !SR_SENIOR.has(p.experienceLevel?.id));
+  const wanted = eligible.slice(0, SR_MAX_DETAILS);
+  let cut = eligible.length > wanted.length;
   const out: RawJob[] = [];
   for (let k = 0; k < wanted.length; k += 8) {
     const batch = await Promise.all(
       wanted.slice(k, k + 8).map((p) => getJson(`${base}/${p.id}`).catch(() => null)),
     );
     for (const d of batch) {
-      if (!d) continue;
+      if (!d) {
+        cut = true;
+        continue;
+      }
       const sec = d.jobAd?.sections ?? {};
       const level = d.experienceLevel?.id;
       out.push({
@@ -159,7 +197,7 @@ async function smartrecruiters(token: string, c?: Company): Promise<RawJob[]> {
       });
     }
   }
-  return out;
+  return partial(out, cut);
 }
 
 // Kula (careers.kula.ai), an Indian ATS: Cashfree, slice, ACKO, MoEngage, CleverTap… It has no public API
@@ -212,7 +250,7 @@ export function parseKulaPage(html: string): { jobs: any[]; text: (ref: unknown)
 }
 
 async function kula(token: string): Promise<RawJob[]> {
-  const res = await fetch(`https://careers.kula.ai/${token}`, { headers: { 'User-Agent': UA } });
+  const res = await request(`https://careers.kula.ai/${token}`);
   if (!res.ok) throw new Error(`${res.status} ${res.statusText} for careers.kula.ai/${token}`);
   const { jobs, text } = parseKulaPage(await res.text());
   const now = Date.now();
@@ -257,7 +295,7 @@ function wdFetch(url: string, init: RequestInit = {}): Promise<any> {
   const run = async () => {
     for (let attempt = 0; ; attempt++) {
       await new Promise((r) => setTimeout(r, attempt ? WD_BACKOFF_MS[attempt - 1] : WD_GAP_MS));
-      const res = await fetch(url, { ...init, headers: { 'User-Agent': UA, Accept: 'application/json', 'Content-Type': 'application/json', ...init.headers } });
+      const res = await request(url, { ...init, headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init.headers } });
       if (res.status === 429 && attempt < WD_BACKOFF_MS.length) continue;
       if (!res.ok) throw new Error(`${res.status} ${res.statusText} for ${url}`);
       return res.json();
@@ -293,7 +331,7 @@ export function workdayPosted(text: string | undefined, now = Date.now()): strin
   return n ? new Date(now - Number(n[1]) * 86_400_000).toISOString() : null;
 }
 
-async function workday(token: string, c?: Company): Promise<RawJob[]> {
+async function workday(token: string, c?: Company): Promise<Fetched> {
   const [host, site] = token.split('/');
   const tenant = host.split('.')[0];
   const base = `https://${host}.myworkdayjobs.com/wday/cxs/${tenant}/${site}`;
@@ -313,8 +351,9 @@ async function workday(token: string, c?: Company): Promise<RawJob[]> {
     postings.push(...(page.jobPostings ?? []));
     if (!page.jobPostings?.length || postings.length >= (page.total ?? 0)) break;
   }
-  const wanted = postings
-    .filter((p) => p.externalPath && !WD_SENIOR.test(p.title ?? ''))
+  const eligible = postings.filter((p) => p.externalPath && !WD_SENIOR.test(p.title ?? ''));
+  let cut = eligible.length > WD_MAX_DETAILS;
+  const wanted = eligible
     .sort((a, b) => Number(WD_EARLY.test(b.title ?? '')) - Number(WD_EARLY.test(a.title ?? '')))
     .slice(0, WD_MAX_DETAILS);
 
@@ -322,7 +361,10 @@ async function workday(token: string, c?: Company): Promise<RawJob[]> {
   for (const p of wanted) {
     const d = await wdFetch(`${base}${p.externalPath}`).catch(() => null);
     const j = d?.jobPostingInfo;
-    if (!j) continue;
+    if (!j) {
+      cut = true;
+      continue;
+    }
     const where = [j.location, ...(j.additionalLocations ?? [])].filter(Boolean).join('; ') || p.locationsText || null;
     out.push({
       external_id: `${tenant}:${j.jobReqId ?? j.id ?? p.externalPath}`,
@@ -338,7 +380,7 @@ async function workday(token: string, c?: Company): Promise<RawJob[]> {
       salary_currency: null,
     });
   }
-  return out;
+  return partial(out, cut);
 }
 
 /* ---------------- Himalayas: remote jobs open to India, from many employers ----------------
@@ -387,13 +429,17 @@ export function himalayasJob(j: any): RawJob | null {
   };
 }
 
-async function himalayas(token: string): Promise<RawJob[]> {
+async function himalayas(token: string): Promise<Fetched> {
   const country = token || 'IN';
   const seen = new Map<string, RawJob>();
+  let cut = false;
   for (let page = 1; page <= HIM_MAX_PAGES; page++) {
     const url = `https://himalayas.app/jobs/api/search?country=${encodeURIComponent(country)}&seniority=Entry-level&ai_training=hide&sort=recent&page=${page}`;
-    const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' } });
-    if (res.status === 429) break; // their limit for the day: keep what we have
+    const res = await request(url, { headers: { Accept: 'application/json' } });
+    if (res.status === 429) {
+      cut = true; // their limit for the day: keep what we have
+      break;
+    }
     if (!res.ok) throw new Error(`${res.status} ${res.statusText} for ${url}`);
     const jobs: any[] = (await res.json()).jobs ?? [];
     if (!jobs.length) break;
@@ -403,7 +449,7 @@ async function himalayas(token: string): Promise<RawJob[]> {
     }
     await new Promise((r) => setTimeout(r, HIM_GAP_MS));
   }
-  return himalayasPick([...seen.values()]);
+  return partial(himalayasPick([...seen.values()]), cut);
 }
 
 /** Fresh roles only, and a few per employer, newest first. */
@@ -419,7 +465,7 @@ export function himalayasPick(jobs: RawJob[], now = Date.now()): RawJob[] {
   });
 }
 
-export const fetchers: Record<Ats, (token: string, company?: Company) => Promise<RawJob[]>> = {
+export const fetchers: Record<Ats, (token: string, company?: Company) => Promise<Fetched>> = {
   greenhouse,
   lever,
   ashby,

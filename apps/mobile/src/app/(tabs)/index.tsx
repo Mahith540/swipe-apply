@@ -14,13 +14,14 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Notice } from '../../components/Notice';
 import { SwipeCard, type SwipeCardHandle } from '../../components/SwipeCard';
 import { TAB_BAR_SPACE } from '../../components/TabBar';
 import { alpha, Motif } from '../../design/Motif';
 import { Poster } from '../../design/Poster';
-import { DAILY_LIMIT, ink, inkFor, usePaper } from '../../design/tokens';
+import { DAILY_LIMIT, ink, usePaper } from '../../design/tokens';
 import { Display, Mono, MonoBold, Serif } from '../../design/type';
-import { fetchApplications, fetchFeed, recordSwipe } from '../../lib/api';
+import { countApplications, fetchFeed, recordSwipe } from '../../lib/api';
 import { scoreJob, streamFit, wantedStreams, type Fit, type Seeker } from '../../lib/fit';
 import { isDemo } from '../../lib/supabase';
 import { useFits, useSeeker } from '../../lib/useSeeker';
@@ -32,6 +33,8 @@ export default function Deck() {
   const [pile, setPile] = useState<Job[]>([]);
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [error, setError] = useState('');
+  /** A swipe that didn't save, or a pile that didn't refill: said above the cards, which stay usable. */
+  const [notice, setNotice] = useState<string | null>(null);
   const [sentToday, setSentToday] = useState(0);
   const top = useRef<SwipeCardHandle>(null);
   const queued = useRef<SwipeDir[]>([]);
@@ -42,42 +45,57 @@ export default function Deck() {
 
   const seeker = useSeeker();
   const seekerRef = useRef<Seeker | null | undefined>(undefined);
-  seekerRef.current = seeker;
+  useEffect(() => {
+    seekerRef.current = seeker;
+  }, [seeker]);
   const fits = useFits(pile, seeker);
 
-  const load = useCallback(async () => {
-    setState('loading');
+  const swiped = useRef(new Set<string>());
+  const printPile = useCallback(async () => {
     try {
       const { jobs, ranked } = await fetchFeed(30);
-      setPile(ranked ? jobs : byFit(jobs, seekerRef.current));
+      // A swipe may not have reached the server yet, so drop anything already seen this session too.
+      const fresh = jobs.filter((j) => !swiped.current.has(j.id));
+      setPile(ranked ? fresh : byFit(fresh, seekerRef.current));
       setState('ready');
     } catch (e) {
       setError((e as Error).message);
       setState('error');
     }
   }, []);
+  const load = useCallback(() => {
+    setState('loading');
+    setNotice(null);
+    void printPile();
+  }, [printPile]);
 
   // Wait for the profile so the very first pile is already sorted best fit first.
   const seekerReady = seeker !== undefined;
   useEffect(() => {
-    if (seekerReady) load();
-  }, [seekerReady, load]);
+    if (seekerReady) void printPile();
+  }, [seekerReady, printPile]);
 
   useFocusEffect(
     useCallback(() => {
-      const midnight = new Date().setHours(0, 0, 0, 0);
-      fetchApplications()
-        .then((a) => setSentToday(a.filter((x) => new Date(x.created_at).getTime() >= midnight).length))
+      const midnight = new Date();
+      midnight.setHours(0, 0, 0, 0);
+      countApplications(midnight)
+        .then(setSentToday)
         .catch(() => {});
     }, []),
   );
 
-  const swiped = useRef(new Set<string>());
   const onSwiped = useCallback((job: Job, dir: SwipeDir) => {
     swiped.current.add(job.id);
     setPile((d) => d.filter((j) => j.id !== job.id));
     if (dir === 'right') setSentToday((n) => n + 1);
-    recordSwipe(job, dir).catch((e) => setError((e as Error).message));
+    recordSwipe(job, dir).catch((e) => {
+      // Not saved after a few tries: put the card back in the pile and say so, rather than losing it quietly.
+      swiped.current.delete(job.id);
+      if (dir === 'right') setSentToday((n) => Math.max(0, n - 1));
+      setPile((d) => (d.some((j) => j.id === job.id) ? d : [...d.slice(0, 2), job, ...d.slice(2)]));
+      setNotice((e as Error).message);
+    });
   }, []);
 
   // The new top card is already sitting where the pile lifted it to; reset for the next one.
@@ -100,13 +118,12 @@ export default function Deck() {
   useEffect(() => {
     if (state === 'ready' && pile.length === 2 && !isDemo) {
       fetchFeed(30).then(({ jobs, ranked }) => {
-        // A swipe may not have reached the server yet, so drop anything already seen this session too.
         const fresh = jobs.filter((m) => !swiped.current.has(m.id));
         setPile((d) => {
           const next = fresh.filter((m) => !d.some((j) => j.id === m.id));
           return [...d, ...(ranked ? next : byFit(next, seekerRef.current))];
         });
-      });
+      }).catch(() => {}); // the last cards still work; an empty pile offers to reload
     }
   }, [pile.length, state]);
 
@@ -126,6 +143,12 @@ export default function Deck() {
       <SafeAreaView style={styles.flex} edges={['top']}>
         <Header sent={sentToday} left={pile.length} byFit={!!seeker?.skills.length} />
 
+        {notice && (
+          <View style={styles.notice}>
+            <Notice text={notice} action="ok" onAction={() => setNotice(null)} />
+          </View>
+        )}
+
         <View style={styles.deck}>
           <Backdrop dragX={dragX} dragY={dragY} />
           {state === 'loading' ? (
@@ -133,7 +156,7 @@ export default function Deck() {
           ) : state === 'error' ? (
             <EmptyPile title="Jammed." line={error} action="Try again" onAction={load} />
           ) : !first ? (
-            <EmptyPile title="That's the whole pile." line="Fresh prints land every few hours." action="Reprint" onAction={load} />
+            <EmptyPile title="That's the whole pile." line="Fresh prints land every morning." action="Reprint" onAction={load} />
           ) : (
             <View style={styles.flex}>
               {behind
@@ -372,6 +395,7 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingTop: 6, paddingBottom: 12 },
   demo: { borderWidth: 1.5, borderRadius: 4, paddingHorizontal: 4, marginLeft: 8, marginBottom: 6 },
   meter: { width: 14, height: 8, borderRadius: 2, borderWidth: 1.5 },
+  notice: { paddingHorizontal: 18, paddingBottom: 10, maxWidth: 560, width: '100%', alignSelf: 'center' },
   deck: { flex: 1, paddingHorizontal: 18, maxWidth: 560, width: '100%', alignSelf: 'center' },
   sideWord: { position: 'absolute', top: 0, bottom: 0, width: '100%', justifyContent: 'center', alignItems: 'center' },
   bottomWord: { position: 'absolute', bottom: -18, left: 0, right: 0, alignItems: 'center' },

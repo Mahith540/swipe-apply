@@ -349,7 +349,6 @@ function HuntStep(props: { levels: JobLevel[]; setLevels: (l: JobLevel[]) => voi
 /* ------------------------------------------------------------------ 2. the work */
 
 function WorkStep(props: { streams: string[]; setStreams: (s: string[]) => void; skills: string[]; resume: Resume | null }) {
-  const p = usePaper();
   const toggle = (id: string) => props.setStreams(props.streams.includes(id) ? props.streams.filter((x) => x !== id) : [...props.streams, id]);
   const skills = props.resume?.parsed?.skills?.length ? props.resume.parsed.skills : props.skills;
   const read = resumeStreams(skills);

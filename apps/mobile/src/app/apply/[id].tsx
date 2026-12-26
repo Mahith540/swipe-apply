@@ -1,13 +1,13 @@
-import * as Clipboard from 'expo-clipboard';
 import { router, useLocalSearchParams } from 'expo-router';
-import * as WebBrowser from 'expo-web-browser';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import Animated, { FadeIn, FadeInDown, ZoomIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AnswerRow, PlanList } from '../../components/apply/AnswerRows';
+import { Choice, SkillChips, Step } from '../../components/apply/Parts';
 import { FormSheet } from '../../components/FormSheet';
 import { InkButton } from '../../design/Buttons';
-import { alpha, Motif } from '../../design/Motif';
+import { Motif } from '../../design/Motif';
 import { Stamp } from '../../design/Stamp';
 import { font, hash, ink, inkFor, motifFor, ticketNo, usePaper } from '../../design/tokens';
 import { Body, Display, Mono, MonoBold, Serif } from '../../design/type';
@@ -19,15 +19,14 @@ import {
   buildFormFillScript,
   formPageUrl,
   isDraftable,
+  mayFill,
   missingCount,
-  PAGE_SCAN_SCRIPT,
   pageFillCall,
   pageQuestions,
   planAnswers,
   resumeHtml,
   resumePdfBase64,
   saveResumePdf,
-  SOURCE_LABEL,
   stillNeeded,
   tailorResume,
   type Answer,
@@ -37,6 +36,7 @@ import {
   type PageField,
 } from '../../lib/guided';
 import { success, tick } from '../../lib/haptics';
+import { openSheet } from '../../lib/links';
 import { fetchResume, type Resume } from '../../lib/resume';
 import type { Application, AppStatus, Profile } from '../../lib/types';
 
@@ -47,8 +47,6 @@ const GROUPS: { key: Answer['group']; label: string }[] = [
   { key: 'work', label: 'work & eligibility' },
   { key: 'note', label: 'short answer' },
 ];
-/** A draft being written. */
-const BUSY = '\u0000busy';
 const SENT: AppStatus[] = ['applied', 'viewed', 'interview', 'offer', 'rejected'];
 /** The in-app, pre-filled form needs a native WebView. */
 const CAN_FILL = Platform.OS !== 'web';
@@ -77,10 +75,10 @@ export default function GuidedApply() {
   const [error, setError] = useState<string | null>(null);
   const [jobForm, setJobForm] = useState<JobForm | null>(null);
   const [formChecked, setFormChecked] = useState(false);
-  // page: a form we only see once the student reaches it on the site (Kula, SmartRecruiters…).
-  const [form, setForm] = useState<{ url: string; script: string; page?: boolean } | null>(null);
+  // No `fill`: a form we only see once the student reaches it on the site (Kula, SmartRecruiters…).
+  const [form, setForm] = useState<{ url: string; fill?: string } | null>(null);
   const resumeFile = useRef<{ base64: string; name: string; type: string } | null>(null);
-  /** Claude's drafts for the form's open questions, by question key: text, or 'busy' while it writes. */
+  /** Drafts for the form's open questions, by question key. Missing = being written; '' = couldn't be. */
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   // Why a draft couldn't be written (out of credits, daily limit…), shown on its row instead of a silent blank.
   const [draftErrors, setDraftErrors] = useState<Record<string, string>>({});
@@ -100,7 +98,11 @@ export default function GuidedApply() {
         setResume(r);
         setBank(b);
       })
-      .catch(() => alive && setApp(null));
+      .catch(() => {
+        if (!alive) return;
+        setError('failed to load');
+        setApp(null);
+      });
     return () => {
       alive = false;
     };
@@ -147,20 +149,23 @@ export default function GuidedApply() {
     [basePlan, bank],
   );
   const jobId = app?.job.id;
+  const draftFor = useCallback((job: string, key: string, label: string, fresh = false) => {
+    draftAnswer(job, label, fresh)
+      .then((text) => setDrafts((d) => ({ ...d, [key]: text ?? '' })))
+      .catch((e) => {
+        setDraftErrors((x) => ({ ...x, [key]: (e as Error).message }));
+        setDrafts((d) => ({ ...d, [key]: '' })); // no draft: the student writes it
+      });
+  }, []);
+  const asked = useRef(new Set<string>()); // each question is sent once
   useEffect(() => {
     if (!jobId || !parsed) return;
-    const todo = toDraft.filter((i) => drafts[i.saveKey!] == null);
-    if (!todo.length) return;
-    setDrafts((d) => ({ ...d, ...Object.fromEntries(todo.map((i) => [i.saveKey!, BUSY])) }));
-    for (const i of todo) {
-      draftAnswer(jobId, i.label)
-        .then((text) => setDrafts((d) => ({ ...d, [i.saveKey!]: text ?? '' })))
-        .catch((e) => {
-          setDraftErrors((x) => ({ ...x, [i.saveKey!]: (e as Error).message }));
-          setDrafts((d) => ({ ...d, [i.saveKey!]: '' })); // no draft: the student writes it
-        });
+    for (const { saveKey, label } of toDraft) {
+      if (!saveKey || asked.current.has(saveKey)) continue;
+      asked.current.add(saveKey);
+      draftFor(jobId, saveKey, label);
     }
-  }, [jobId, parsed, toDraft]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [jobId, parsed, toDraft, draftFor]);
 
   // No form we can read (Kula, SmartRecruiters…): Claude drafts the general "why this company" note instead.
   const hasNote = sheet.some((a) => a.key === 'note');
@@ -178,32 +183,32 @@ export default function GuidedApply() {
   const redraft = (item: FillItem) => {
     if (!jobId || !item.saveKey) return;
     const key = item.saveKey;
-    setDrafts((d) => ({ ...d, [key]: BUSY }));
+    setDrafts(({ [key]: _, ...rest }) => rest);
     setDraftErrors(({ [key]: _, ...rest }) => rest);
-    draftAnswer(jobId, item.label, true)
-      .then((text) => setDrafts((d) => ({ ...d, [key]: text ?? '' })))
-      .catch((e) => {
-        setDraftErrors((x) => ({ ...x, [key]: (e as Error).message }));
-        setDrafts((d) => ({ ...d, [key]: '' }));
-      });
+    draftFor(jobId, key, item.label, true);
   };
 
   const plan = useMemo(
     () =>
       basePlan?.map((i) => {
         const d = i.saveKey && !bank[i.saveKey] && isDraftable(i) ? drafts[i.saveKey] : undefined;
-        return d && d !== BUSY ? { ...i, value: d, source: 'written' as const } : i;
+        return d ? { ...i, value: d, source: 'written' as const } : i;
       }) ?? null,
     [basePlan, drafts, bank],
   );
-  const writing = useMemo(() => new Set(Object.keys(drafts).filter((k) => drafts[k] === BUSY)), [drafts]);
+  const writing = useMemo(
+    () => new Set(parsed ? toDraft.map((i) => i.saveKey!).filter((k) => drafts[k] == null) : []),
+    [parsed, toDraft, drafts],
+  );
 
   if (app === undefined) return <View style={{ flex: 1, backgroundColor: p.paper }} />;
   if (app === null)
     return (
       <View style={[styles.gone, { backgroundColor: p.paper }]}>
-        <Display size={34}>Not on the books.</Display>
-        <Serif size={20} color={p.inkSoft}>This application was withdrawn or never existed.</Serif>
+        <Display size={34}>{error ? 'Jammed.' : 'Not on the books.'}</Display>
+        <Serif size={20} color={p.inkSoft}>
+          {error ? 'Couldn’t load this application. Check your connection and open it again.' : 'This application was withdrawn or never existed.'}
+        </Serif>
       </View>
     );
 
@@ -231,18 +236,26 @@ export default function GuidedApply() {
     }
   };
 
+  /** They opened the form: the ledger says "your turn" from now on. Not worth stopping them over if it fails. */
+  const markStarted = () => {
+    if (sent || app.status === 'needs_user') return;
+    reportApplication(app.id, 'needs_user')
+      .then(() => {
+        setApp((a) => (a && !SENT.includes(a.status) ? { ...a, status: 'needs_user', method: 'guided' } : a));
+        bus.emit('ledger');
+      })
+      .catch(() => {});
+  };
+
   const openForm = async () => {
     setError(null);
-    if (!sent && app.status !== 'needs_user') {
-      reportApplication(app.id, 'needs_user')
-        .then(() => {
-          setApp((a) => (a ? { ...a, status: 'needs_user', method: 'guided' } : a));
-          bus.emit('ledger');
-        })
-        .catch(() => {});
+    markStarted();
+    try {
+      await openSheet(job.apply_url);
+      setOpened(true);
+    } catch (e) {
+      setError((e as Error).message);
     }
-    await WebBrowser.openBrowserAsync(job.apply_url).catch((e) => setError((e as Error).message));
-    setOpened(true);
   };
 
   const makeResumeFile = async () => {
@@ -262,15 +275,8 @@ export default function GuidedApply() {
     setError(null);
     try {
       resumeFile.current = await makeResumeFile();
-      if (app.status !== 'needs_user') {
-        reportApplication(app.id, 'needs_user')
-          .then(() => {
-            setApp((a) => (a ? { ...a, status: 'needs_user', method: 'guided' } : a));
-            bus.emit('ledger');
-          })
-          .catch(() => {});
-      }
-      setForm({ url: job.apply_url, script: PAGE_SCAN_SCRIPT, page: true });
+      markStarted();
+      setForm({ url: job.apply_url });
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -305,15 +311,8 @@ export default function GuidedApply() {
     setError(null);
     try {
       const file = await makeResumeFile();
-      if (app.status !== 'needs_user') {
-        reportApplication(app.id, 'needs_user')
-          .then(() => {
-            setApp((a) => (a ? { ...a, status: 'needs_user', method: 'guided' } : a));
-            bus.emit('ledger');
-          })
-          .catch(() => {});
-      }
-      setForm({ url: formPageUrl(jobForm.target), script: buildFormFillScript(jobForm.target.ats, plan, file) });
+      markStarted();
+      setForm({ url: formPageUrl(jobForm.target), fill: buildFormFillScript(jobForm.target.ats, plan, file) });
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -513,9 +512,10 @@ export default function GuidedApply() {
         <FormSheet
           visible
           url={form.url}
-          script={form.script}
           company={job.company_name}
-          onFields={form.page ? answerPage : undefined}
+          trusted={(page) => mayFill(page, { apply_url: job.apply_url, listed: job.ats === 'himalayas' })}
+          fill={form.fill}
+          onFields={form.fill ? undefined : answerPage}
           onSubmitted={() => report('applied')}
           onClose={() => {
             setForm(null);
@@ -527,195 +527,6 @@ export default function GuidedApply() {
   );
 }
 
-/** Each question on their form and what goes in it. Unanswered ones get an input right here. */
-function PlanList({ items, onSave, writing, draftErrors, onRedraft }: { items: FillItem[]; onSave: (key: string, value: string) => void; writing: Set<string>; draftErrors?: Record<string, string>; onRedraft: (item: FillItem) => void }) {
-  const p = usePaper();
-  const shown = items.filter((i) => i.source !== 'voluntary');
-  const optional = items.length - shown.length;
-  return (
-    <View>
-      {shown.map((i) => (
-        <PlanRow key={`${i.name}:${i.value ?? ''}`} item={i} onSave={onSave} writing={!!i.saveKey && writing.has(i.saveKey)} failed={i.saveKey ? draftErrors?.[i.saveKey] : undefined} onRedraft={onRedraft} />
-      ))}
-      {optional > 0 && (
-        <Mono color={p.inkSoft} style={{ textTransform: 'none', marginTop: 10 }}>
-          {optional} optional question{optional === 1 ? '' : 's'} (like gender or pronouns) left blank. Answer them on the form if you want to.
-        </Mono>
-      )}
-    </View>
-  );
-}
-
-function PlanRow({ item, onSave, writing, failed, onRedraft }: { item: FillItem; onSave: (key: string, value: string) => void; writing: boolean; failed?: string; onRedraft: (item: FillItem) => void }) {
-  const p = usePaper();
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(item.value ?? '');
-  const canEdit = !!item.saveKey && item.kind !== 'file';
-  const needs = item.value == null && item.source === 'you' && !writing;
-  const typing = canEdit && (editing || needs);
-  const save = (v: string) => {
-    if (item.saveKey) onSave(item.saveKey, v);
-    setEditing(false);
-  };
-  const tag = writing
-    ? 'writing a draft for this job…'
-    : item.value == null && item.source !== 'consent' ? (item.required ? 'needs you' : 'optional · left blank') : SOURCE_LABEL[item.source];
-
-  return (
-    <View style={[styles.answer, { borderColor: p.rule, alignItems: 'flex-start' }]}>
-      <View style={{ flex: 1 }}>
-        <Mono color={p.inkSoft} style={{ textTransform: 'none', letterSpacing: 0.3 }}>
-          {item.label}
-          {item.required ? ' *' : ''}
-        </Mono>
-        {typing && item.options?.length ? (
-          <View style={[styles.choices, { marginTop: 6 }]}>
-            {item.options.map((o) => (
-              <Pressable key={o} onPress={() => save(o)} style={[styles.option, { borderColor: p.ink, backgroundColor: o === item.value ? ink.green.bg : 'transparent' }]}>
-                <Body size={14} color={o === item.value ? ink.green.on : p.ink}>{o}</Body>
-              </Pressable>
-            ))}
-          </View>
-        ) : typing ? (
-          <TextInput
-            value={draft}
-            onChangeText={setDraft}
-            onBlur={() => save(draft)}
-            onSubmitEditing={() => save(draft)}
-            multiline={item.kind === 'textarea'}
-            placeholder={item.required ? 'needed for this form' : 'optional'}
-            placeholderTextColor={alpha(p.ink, 0.35)}
-            style={[styles.input, { color: p.ink, borderColor: needs && item.required ? ink.yellow.bg : p.ink }, item.kind === 'textarea' && { minHeight: 92 }]}
-          />
-        ) : (
-          <Pressable onLongPress={() => canEdit && setEditing(true)} disabled={!canEdit}>
-            <Body size={16} color={item.value == null ? p.inkSoft : p.ink} style={{ lineHeight: 22 }} numberOfLines={item.kind === 'textarea' ? 4 : 2}>
-              {item.value ?? (item.source === 'consent' ? 'You tick this on the form' : '—')}
-            </Body>
-          </Pressable>
-        )}
-        <Mono color={item.value == null && item.required && item.source === 'you' ? ink.pink.bg : p.inkSoft} style={{ fontSize: 9, textTransform: 'none', letterSpacing: 0.2, marginTop: 3 }}>
-          {tag}
-          {canEdit && !typing ? ' · hold to change' : ''}
-        </Mono>
-        {failed && item.value == null && (
-          <Pressable onPress={() => onRedraft(item)} hitSlop={8} style={{ marginTop: 4, alignSelf: 'flex-start' }}>
-            <Mono color={p.inkSoft} style={{ textTransform: 'none' }}>
-              Couldn’t write a draft: {failed} <Mono color={p.ink} style={{ textTransform: 'none', textDecorationLine: 'underline' }}>try again</Mono>
-            </Mono>
-          </Pressable>
-        )}
-        {item.source === 'written' && !typing && (
-          <Pressable onPress={() => onRedraft(item)} hitSlop={8} style={{ marginTop: 4, alignSelf: 'flex-start' }}>
-            <Mono color={p.ink} style={{ fontSize: 9, textTransform: 'none', textDecorationLine: 'underline' }}>write another draft</Mono>
-          </Pressable>
-        )}
-      </View>
-    </View>
-  );
-}
-
-function Step({ n, title, line, children }: { n: number; title: string; line: string; children: React.ReactNode }) {
-  const p = usePaper();
-  return (
-    <Animated.View entering={FadeInDown.delay(80 + n * 70).springify().damping(16)} style={styles.step}>
-      <View style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-start', marginBottom: 12 }}>
-        <View style={[styles.num, { backgroundColor: p.ink }]}>
-          <Display size={20} color={p.paper}>{n}</Display>
-        </View>
-        <View style={{ flex: 1 }}>
-          <Display size={24} style={{ letterSpacing: -0.7 }}>{title}</Display>
-          <Body size={14} color={p.inkSoft} style={{ lineHeight: 19, marginTop: 2 }}>{line}</Body>
-        </View>
-      </View>
-      {children}
-    </Animated.View>
-  );
-}
-
-function SkillChips({ label, skills, kind }: { label: string; skills: string[]; kind: 'have' | 'missing' }) {
-  const p = usePaper();
-  if (!skills.length) return null;
-  return (
-    <View style={{ gap: 6, marginBottom: 10 }}>
-      <Mono color={p.inkSoft} style={{ fontSize: 9 }}>{label}</Mono>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-        {skills.map((s) => (
-          <View key={s} style={[styles.chip, kind === 'have' ? { backgroundColor: ink.green.bg } : { borderWidth: 1.5, borderColor: p.ink, borderStyle: 'dashed' }]}>
-            <Body size={13} color={kind === 'have' ? ink.green.on : p.ink} style={{ fontFamily: font.monoBold }}>{s}</Body>
-          </View>
-        ))}
-      </View>
-    </View>
-  );
-}
-
-function AnswerRow({ a, onSave }: { a: Answer; onSave: (key: string, value: string) => void }) {
-  const p = usePaper();
-  const [copied, setCopied] = useState(false);
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(a.value ?? ''); // rows are keyed by value, so a new value remounts with a fresh draft
-
-  const copy = async () => {
-    if (!a.value) return;
-    await Clipboard.setStringAsync(a.value);
-    tick();
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1200);
-  };
-  const empty = a.value == null;
-  const typing = a.editable && (editing || empty);
-
-  return (
-    <View style={[styles.answer, { borderColor: p.rule }]}>
-      <View style={{ flex: 1 }}>
-        <Mono color={p.inkSoft} style={{ textTransform: 'none', letterSpacing: 0.3 }}>{a.label}</Mono>
-        {typing ? (
-          <TextInput
-            value={draft}
-            onChangeText={setDraft}
-            onBlur={() => {
-              onSave(a.key, draft);
-              setEditing(false);
-            }}
-            onSubmitEditing={() => {
-              onSave(a.key, draft);
-              setEditing(false);
-            }}
-            multiline={a.key === 'note'}
-            placeholder="add this"
-            placeholderTextColor={alpha(p.ink, 0.35)}
-            style={[styles.input, { color: p.ink, borderColor: empty ? ink.yellow.bg : p.ink }, a.key === 'note' && { minHeight: 92 }]}
-          />
-        ) : (
-          <Pressable onPress={copy} onLongPress={() => a.editable && setEditing(true)}>
-            <Body size={16} color={empty ? p.inkSoft : p.ink} style={{ lineHeight: 22 }}>{a.value ?? 'Not on your resume'}</Body>
-          </Pressable>
-        )}
-        {a.hint && <Mono color={p.inkSoft} style={{ fontSize: 9, textTransform: 'none', letterSpacing: 0.2, marginTop: 3 }}>{a.hint}{a.editable && !typing ? ' · hold to edit' : ''}</Mono>}
-      </View>
-      {!typing && a.value != null && (
-        <Pressable onPress={copy} hitSlop={8} accessibilityLabel={`Copy ${a.label}`} style={[styles.copy, { borderColor: p.ink, backgroundColor: copied ? ink.green.bg : 'transparent' }]}>
-          <MonoBold color={copied ? ink.green.on : p.ink} style={{ fontSize: 9 }}>{copied ? 'copied' : 'copy'}</MonoBold>
-        </Pressable>
-      )}
-    </View>
-  );
-}
-
-function Choice({ label, color, busy, onPress }: { label: string; color?: string; busy?: boolean; onPress: () => void }) {
-  const p = usePaper();
-  return (
-    <Pressable
-      onPress={onPress}
-      disabled={busy}
-      style={({ pressed }) => [styles.choice, { borderColor: p.ink, backgroundColor: color ?? 'transparent', opacity: busy ? 0.5 : 1, transform: [{ scale: pressed ? 0.97 : 1 }] }]}
-    >
-      <MonoBold color={color ? '#111' : p.ink}>{busy ? '…' : label}</MonoBold>
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
   gone: { flex: 1, padding: 28, justifyContent: 'center', gap: 8 },
   header: { paddingHorizontal: 18, paddingBottom: 22, overflow: 'hidden', minHeight: 230, justifyContent: 'space-between' },
@@ -723,15 +534,7 @@ const styles = StyleSheet.create({
   close: { width: 34, height: 34, borderRadius: 99, alignItems: 'center', justifyContent: 'center' },
   titleCard: { borderRadius: 20, padding: 16, marginTop: 60, transform: [{ rotate: '-1deg' }] },
   stamp: { position: 'absolute', right: 8, bottom: 70 },
-  step: { paddingHorizontal: 18, paddingTop: 26, maxWidth: 680, width: '100%', alignSelf: 'center' },
-  num: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center', transform: [{ rotate: '-6deg' }] },
   card: { borderWidth: 2, borderRadius: 20, padding: 16 },
   dashed: { borderStyle: 'dashed', gap: 6 },
-  chip: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 99 },
-  answer: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, borderBottomWidth: 1.5, borderStyle: 'dashed' },
-  input: { fontFamily: font.body, fontSize: 16, borderWidth: 2, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 8, marginTop: 4, textAlignVertical: 'top' },
-  copy: { borderWidth: 2, borderRadius: 99, paddingHorizontal: 12, paddingVertical: 7 },
   choices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
-  choice: { borderWidth: 2, borderRadius: 99, paddingHorizontal: 14, paddingVertical: 10 },
-  option: { borderWidth: 1.5, borderRadius: 99, paddingHorizontal: 12, paddingVertical: 6 },
 });

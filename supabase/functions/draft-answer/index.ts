@@ -2,55 +2,27 @@
 // Drafts the signed-in student's answer to one open question on a job's application form ("Why Razorpay?",
 // "Tell us about a project…") from their primary resume and the job post. Runs as the user (RLS),
 // so it only ever reads their own resume. Drafts are kept in answer_drafts: asking again for the same job and
-// question returns the saved draft unless `fresh` is set, and each user gets DAILY_LIMIT new drafts a day.
+// question returns the saved draft unless `fresh` is set, and each user gets a daily allowance of new
+// drafts (claim_draft in the database: 40 a day, 15 a minute).
 // Writer: Groq's free tier when the GROQ_API_KEY secret is set (GROQ_MODEL optionally picks the model), else
 // Claude with ANTHROPIC_API_KEY.
 
-import Anthropic from 'npm:@anthropic-ai/sdk@1';
-import { createClient } from 'npm:@supabase/supabase-js@2';
+import Anthropic from 'npm:@anthropic-ai/sdk@1.25.0';
 import { questionKey } from '../_shared/applyForm.ts';
 import { DRAFT_MODEL, DRAFT_SYSTEM, draftPrompt, type DraftJob } from '../_shared/draft.ts';
 import { DraftError, GROQ_MODELS, groqDraft } from '../_shared/groq.ts';
+import { isUuid, json, oops, serve } from '../_shared/http.ts';
 import type { ParsedResume } from '../_shared/parseResume.ts';
 
-const DAILY_LIMIT = 40;
-
-const cors = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
-
-Deno.serve(async (req) => {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
-  if (req.method !== 'POST') return json({ error: 'POST only' }, 405);
-
-  const authorization = req.headers.get('Authorization');
-  if (!authorization) return json({ error: 'Not signed in' }, 401);
+serve('draft-answer', async ({ supabase, user, body }) => {
   const groqKey = Deno.env.get('GROQ_API_KEY');
   const apiKey = Deno.env.get('ANTHROPIC_API_KEY');
   if (!groqKey && !apiKey) return json({ error: 'Drafting is not set up yet (no GROQ_API_KEY secret).' }, 503);
 
-  const supabase = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, {
-    global: { headers: { Authorization: authorization } },
-    auth: { persistSession: false },
-  });
-  const { data: userData } = await supabase.auth.getUser();
-  const user = userData.user;
-  if (!user) return json({ error: 'Not signed in' }, 401);
-
-  let jobId: string, question: string, fresh: boolean;
-  try {
-    const body = await req.json();
-    jobId = body.job_id;
-    question = String(body.question ?? '').replace(/\s+/g, ' ').trim();
-    fresh = body.fresh === true;
-    if (typeof jobId !== 'string' || question.length < 3 || question.length > 1500) throw new Error();
-  } catch {
-    return json({ error: 'Body must be { job_id, question }' }, 400);
-  }
+  const jobId = body.job_id;
+  const question = String(body.question ?? '').replace(/\s+/g, ' ').trim();
+  const fresh = body.fresh === true;
+  if (!isUuid(jobId) || question.length < 3 || question.length > 1500) return json({ error: 'Body must be { job_id, question }' }, 400);
   const key = questionKey(question);
 
   // Already drafted for this job and question: return it, free.
@@ -59,10 +31,6 @@ Deno.serve(async (req) => {
     if (saved) return json({ draft: saved.draft, cached: true });
   }
 
-  const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
-  const { count } = await supabase.from('answer_drafts').select('job_id', { count: 'exact', head: true }).gte('created_at', since);
-  if ((count ?? 0) >= DAILY_LIMIT) return json({ error: `That's ${DAILY_LIMIT} drafts in a day. Write this one yourself, or try again tomorrow.` }, 429);
-
   const [{ data: job }, { data: resume }] = await Promise.all([
     supabase.from('jobs').select('company_name, title, location, description').eq('id', jobId).maybeSingle(),
     supabase.from('resumes').select('parsed').eq('is_primary', true).maybeSingle(),
@@ -70,6 +38,12 @@ Deno.serve(async (req) => {
   if (!job) return json({ error: 'Job not found' }, 404);
   const parsed = resume?.parsed as ParsedResume | null;
   if (!parsed) return json({ error: 'Upload your resume first: drafts are written from it.' }, 409);
+
+  // Counted in the database (claim_draft), where neither "another draft" nor deleting old ones resets it.
+  const { data: allowance, error: aErr } = await supabase.rpc('claim_draft');
+  if (aErr) return oops('draft-answer: allowance', aErr);
+  if (allowance === 'day') return json({ error: "That's all the drafts for today. Write this one yourself, or try again tomorrow." }, 429);
+  if (allowance !== 'ok') return json({ error: 'That was a lot of drafts at once. Try again in a minute.' }, 429);
 
   let draft: string;
   let model = DRAFT_MODEL;
@@ -92,7 +66,7 @@ Deno.serve(async (req) => {
     return json({ draft, cached: false });
   }
 
-  const client = new Anthropic({ apiKey });
+  const client = new Anthropic({ apiKey, timeout: 60_000, maxRetries: 1 });
   try {
     const msg = await client.beta.messages.create({
       model: DRAFT_MODEL,
@@ -124,9 +98,10 @@ Deno.serve(async (req) => {
   await save();
   return json({ draft, cached: false });
 
-  function save() {
-    return supabase
+  async function save() {
+    const { error } = await supabase
       .from('answer_drafts')
-      .upsert({ user_id: user!.id, job_id: jobId, question_key: key, question, draft, model, created_at: new Date().toISOString() });
+      .upsert({ user_id: user.id, job_id: jobId, question_key: key, question, draft, model, created_at: new Date().toISOString() });
+    if (error) console.error('draft-answer: save', error); // they still get the draft they asked for
   }
 });
