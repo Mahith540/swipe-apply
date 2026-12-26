@@ -74,36 +74,36 @@ export function SwipeCard({ job, fit, facts, dragX, dragY, lift, onSwiped, onPre
       'worklet';
       scheduleOnRN(finish, dir);
     };
-    committed.value = 1;
+    committed.set(1);
     scheduleOnRN(markBusy);
-    slamDir.value = DIR[dir];
-    dragX.value = withTiming(0, { duration: 380 });
-    dragY.value = withTiming(0, { duration: 380 });
-    lift.value = withTiming(1, { duration: 420, easing: Easing.out(Easing.cubic) });
+    slamDir.set(DIR[dir]);
+    dragX.set(withTiming(0, { duration: 380 }));
+    dragY.set(withTiming(0, { duration: 380 }));
+    lift.set(withTiming(1, { duration: 420, easing: Easing.out(Easing.cubic) }));
 
     if (dir === 'right') {
       // Stamp it, hold a beat, then post it down into the Ledger tab.
-      slam.value = withTiming(1, { duration: 170, easing: Easing.in(Easing.quad) });
+      slam.set(withTiming(1, { duration: 170, easing: Easing.in(Easing.quad) }));
       scheduleOnRN(thud);
       const post = { duration: 380, easing: Easing.in(Easing.cubic) };
-      x.value = withDelay(330, withTiming(width * 0.12, post));
-      y.value = withDelay(330, withTiming(height * 0.62, post));
-      spin.value = withDelay(330, withTiming(18, post));
-      scale.value = withDelay(330, withTiming(0.06, post, done));
+      x.set(withDelay(330, withTiming(width * 0.12, post)));
+      y.set(withDelay(330, withTiming(height * 0.62, post)));
+      spin.set(withDelay(330, withTiming(18, post)));
+      scale.set(withDelay(330, withTiming(0.06, post, done)));
     } else if (dir === 'left') {
       // Dropped: falls off the table with a little gravity and a twist.
-      slam.value = withTiming(1, { duration: 140 });
+      slam.set(withTiming(1, { duration: 140 }));
       const fall = { duration: 480, easing: Easing.in(Easing.quad) };
-      x.value = withTiming(x.value - width * 0.55, fall);
-      y.value = withTiming(height * 1.05, fall, done);
-      spin.value = withTiming(-38, fall);
+      x.set(withTiming(x.value - width * 0.55, fall));
+      y.set(withTiming(height * 1.05, fall, done));
+      spin.set(withTiming(-38, fall));
       scheduleOnRN(soft);
     } else {
       // Pinned for later: lifts up and away.
-      slam.value = withTiming(1, { duration: 140 });
+      slam.set(withTiming(1, { duration: 140 }));
       const away = { duration: 340, easing: Easing.in(Easing.back(1.6)) };
-      y.value = withTiming(-height, away, done);
-      scale.value = withTiming(0.85, away);
+      y.set(withTiming(-height, away, done));
+      scale.set(withTiming(0.85, away));
       scheduleOnRN(soft);
     }
   };
@@ -113,8 +113,8 @@ export function SwipeCard({ job, fit, facts, dragX, dragY, lift, onSwiped, onPre
       if (busy.current) return false;
       busy.current = true;
       // Nudge first so button presses read as the same motion as a drag.
-      x.value = withTiming(dir === 'right' ? 40 : dir === 'left' ? -40 : 0, { duration: 90 });
-      y.value = withTiming(dir === 'up' ? -40 : 0, { duration: 90 }, () => commit(dir));
+      x.set(withTiming(dir === 'right' ? 40 : dir === 'left' ? -40 : 0, { duration: 90 }));
+      y.set(withTiming(dir === 'up' ? -40 : 0, { duration: 90 }, () => commit(dir)));
       return true;
     },
   }));
@@ -122,18 +122,18 @@ export function SwipeCard({ job, fit, facts, dragX, dragY, lift, onSwiped, onPre
   const pan = usePanGesture({
     onBegin: () => {
       'worklet';
-      scale.value = withSpring(1.03, { damping: 15 });
+      scale.set(withSpring(1.03, { damping: 15 }));
     },
     onUpdate: (e) => {
       'worklet';
-      x.value = e.translationX;
-      y.value = e.translationY;
-      dragX.value = e.translationX;
-      dragY.value = e.translationY;
-      lift.value = Math.min(1, Math.max(Math.abs(e.translationX) / (width * THRESH_X), -e.translationY / THRESH_UP, 0)) * 0.5;
+      x.set(e.translationX);
+      y.set(e.translationY);
+      dragX.set(e.translationX);
+      dragY.set(e.translationY);
+      lift.set(Math.min(1, Math.max(Math.abs(e.translationX) / (width * THRESH_X), -e.translationY / THRESH_UP, 0)) * 0.5);
       const past = Math.abs(e.translationX) > width * THRESH_X || e.translationY < -THRESH_UP ? 1 : 0;
       if (past !== armed.value) {
-        armed.value = past;
+        armed.set(past);
         scheduleOnRN(tick);
       }
     },
@@ -143,16 +143,16 @@ export function SwipeCard({ job, fit, facts, dragX, dragY, lift, onSwiped, onPre
       else if (e.translationX < -width * THRESH_X || e.velocityX < -FLING) commit('left');
       else if (e.translationY < -THRESH_UP) commit('up');
       else {
-        x.value = withSpring(0, { damping: 14, stiffness: 160 });
-        y.value = withSpring(0, { damping: 14, stiffness: 160 });
-        dragX.value = withSpring(0);
-        dragY.value = withSpring(0);
-        lift.value = withTiming(0);
+        x.set(withSpring(0, { damping: 14, stiffness: 160 }));
+        y.set(withSpring(0, { damping: 14, stiffness: 160 }));
+        dragX.set(withSpring(0));
+        dragY.set(withSpring(0));
+        lift.set(withTiming(0));
       }
     },
     onFinalize: () => {
       'worklet';
-      if (!committed.value) scale.value = withSpring(1);
+      if (!committed.value) scale.set(withSpring(1));
     },
   });
 

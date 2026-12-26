@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import Animated, { FadeInDown, FadeOut, LinearTransition } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Notice } from '../../components/Notice';
 import { TAB_BAR_SPACE } from '../../components/TabBar';
 import { Poster } from '../../design/Poster';
 import { hash, ink, usePaper } from '../../design/tokens';
@@ -17,17 +18,30 @@ import type { Job } from '../../lib/types';
 export default function Pinned() {
   const p = usePaper();
   const [jobs, setJobs] = useState<Job[]>([]);
+  const [error, setError] = useState<string | null>(null);
   const fits = useFits(jobs, useSeeker());
 
-  useFocusEffect(
-    useCallback(() => {
-      fetchSaved().then(setJobs).catch(() => {});
-    }, []),
-  );
+  const load = useCallback(() => {
+    fetchSaved()
+      .then((js) => {
+        setJobs(js);
+        setError(null);
+      })
+      .catch(() => setError('Couldn’t load your pinned jobs.'));
+  }, []);
+
+  useFocusEffect(load);
 
   const act = async (job: Job, dir: 'right' | 'left') => {
     setJobs((js) => js.filter((j) => j.id !== job.id));
-    await recordSwipe(job, dir);
+    try {
+      await recordSwipe(job, dir);
+    } catch (e) {
+      setJobs((js) => [job, ...js]);
+      setError((e as Error).message);
+      return;
+    }
+    setError(null);
     if (dir === 'right') {
       success();
       bus.emit('ledger');
@@ -47,6 +61,11 @@ export default function Pinned() {
           Swiped up, not forgotten.
         </Serif>
 
+        {error && (
+          <View style={{ marginBottom: 18 }}>
+            <Notice text={error} action="retry" onAction={load} />
+          </View>
+        )}
         {jobs.length === 0 ? (
           <View style={[styles.empty, { borderColor: p.rule }]}>
             <Display size={64} color={ink.yellow.bg}>↑</Display>

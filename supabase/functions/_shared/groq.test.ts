@@ -27,3 +27,16 @@ test('all models busy says busy; a bad key stops at once', async () => {
   await assert.rejects(groqDraft('k', 's', 'u', { models: ['a', 'b'], fetcher: async () => (calls++, reply(401)) }), (e: DraftError) => e.status === 401);
   assert.equal(calls, 1);
 });
+
+test('a model that hangs or is unreachable is skipped', async () => {
+  let n = 0;
+  const out = await groqDraft('k', 's', 'u', {
+    models: ['slow', 'ok'],
+    fetcher: async (_u, init) => {
+      assert.ok(init.signal, 'every request has a time limit');
+      if (n++ === 0) throw new DOMException('timed out', 'TimeoutError');
+      return reply(200, 'Done');
+    },
+  });
+  assert.equal(out.model, 'ok');
+});

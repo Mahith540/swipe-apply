@@ -4,6 +4,7 @@
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import { Platform } from 'react-native';
+import { PAGE_MARGINS } from '../../../../supabase/functions/_shared/resumeHtml.ts';
 
 export {
   answerSheet,
@@ -22,11 +23,11 @@ export {
 } from '../../../../supabase/functions/_shared/applyForm.ts';
 export { canFill, fetchFormQuestions, formPageUrl, parseFormUrl } from '../../../../supabase/functions/_shared/forms.ts';
 export { buildFormFillScript } from '../../../../supabase/functions/_shared/formFill.ts';
+export { mayFill, onlyAt, pageHost, readPageMessage } from '../../../../supabase/functions/_shared/fillGuard.ts';
 export { type FillMessage } from '../../../../supabase/functions/_shared/greenhouseFill.ts';
 export { PAGE_SCAN_SCRIPT, pageFillCall, pageQuestions, type PageField, type PageMessage } from '../../../../supabase/functions/_shared/pageFill.ts';
 export { isDraftable } from '../../../../supabase/functions/_shared/draft.ts';
 export { PAGE_MARGINS, resumeHtml } from '../../../../supabase/functions/_shared/resumeHtml.ts';
-import { PAGE_MARGINS } from '../../../../supabase/functions/_shared/resumeHtml.ts';
 
 /** The tailored resume as a base64 PDF, for attaching inside the in-app form (native only). */
 export async function resumePdfBase64(html: string): Promise<string> {

@@ -144,19 +144,16 @@ export function Poster({
 /** Solid ink label on the art panel: the fit number, counting up when the card reaches the top. */
 function FitBadge({ fit, fg, bg, live }: { fit: Fit | null; fg: string; bg: string; live: boolean }) {
   const target = fit?.score ?? null;
-  const [shown, setShown] = useState(live ? 0 : (target ?? 0));
+  const [counted, setCounted] = useState(0);
+  const shown = live ? counted : target;
 
   useEffect(() => {
-    if (target == null) return;
-    if (!live) {
-      setShown(target);
-      return;
-    }
+    if (target == null || !live) return;
     let raf = 0;
     const start = Date.now();
     const step = () => {
       const t = Math.min(1, (Date.now() - start) / 650);
-      setShown(Math.round(target * (1 - Math.pow(1 - t, 3))));
+      setCounted(Math.round(target * (1 - Math.pow(1 - t, 3))));
       if (t < 1) raf = requestAnimationFrame(step);
     };
     raf = requestAnimationFrame(step);

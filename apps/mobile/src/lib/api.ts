@@ -26,13 +26,30 @@ async function restoreDemo() {
   demo.profile.onboarded_at = await AsyncStorage.getItem(DEMO_ONBOARDED).catch(() => null);
 }
 
-const APP_COLUMNS = 'id, status, method, submitted_at, created_at, job:jobs(*)';
+const JOB_COLUMNS =
+  'id, company_name, ats, title, level, location, remote, description, apply_url, grad_years, salary_min, salary_max, salary_currency, posted_at, signals';
+const APP_COLUMNS = `id, status, method, submitted_at, created_at, job:jobs(${JOB_COLUMNS})`;
+/** The ledger shows names and titles: leave out each posting's text (up to 20,000 characters a row). */
+const LEDGER_COLUMNS = `id, status, method, submitted_at, created_at, job:jobs(${JOB_COLUMNS.replace(' description,', '').replace(', signals', '')})`;
 
-const PROFILE_COLUMNS = 'id, full_name, grad_year, job_levels, remote_ok, skills, locations, work_countries, open_abroad, needs_sponsorship, work_authorization, onboarded_at';
+const PROFILE_COLUMNS = 'id, full_name, grad_year, job_levels, remote_ok, skills, locations, work_countries, open_abroad, needs_sponsorship, work_authorization, onboarded_at, streams';
 
 function must<T>(res: { data: T | null; error: { message: string } | null }): T {
   if (res.error) throw new Error(res.error.message);
   return res.data as T;
+}
+
+/** The signed-in student's id, from the session on the phone (no network round trip; the server checks the token). */
+async function uid(): Promise<string> {
+  const { data } = await supabase!.auth.getSession();
+  if (!data.session) throw new Error('You’re signed out. Sign in again.');
+  return data.session.user.id;
+}
+
+/** The readable message a function sent back with its error, or a plain one when it couldn't be reached. */
+export async function functionError(error: unknown): Promise<Error> {
+  const body = await (error as { context?: Response }).context?.json?.().catch(() => null);
+  return new Error(typeof body?.error === 'string' ? body.error : 'Couldn’t reach the server. Check your connection and try again.');
 }
 
 /**
@@ -58,16 +75,20 @@ export async function recordSwipe(job: Job, direction: SwipeDir): Promise<void> 
     }
     return;
   }
-  const { data: { user } } = await supabase!.auth.getUser();
-  must(
-    await supabase!.from('swipes').upsert({ user_id: user!.id, job_id: job.id, direction }),
-  );
+  // A swipe must not get lost to a patchy signal: it is an application they think they made.
+  const row = { user_id: await uid(), job_id: job.id, direction };
+  for (let attempt = 0; ; attempt++) {
+    const { error } = await supabase!.from('swipes').upsert(row);
+    if (!error) return;
+    if (attempt === 2) throw new Error(`Couldn’t save your swipe on ${job.company_name}. Check your connection.`);
+    await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+  }
 }
 
 export async function fetchSaved(): Promise<Job[]> {
   if (isDemo) return DEMO_JOBS.filter((j) => demo.swipes.get(j.id) === 'up');
   const rows = must(
-    await supabase!.from('swipes').select('job:jobs(*)').eq('direction', 'up').order('created_at', { ascending: false }),
+    await supabase!.from('swipes').select(`job:jobs(${JOB_COLUMNS})`).eq('direction', 'up').order('created_at', { ascending: false }),
   ) as unknown as { job: Job }[];
   return rows.map((r) => r.job);
 }
@@ -77,9 +98,17 @@ export async function fetchApplications(): Promise<Application[]> {
   return must(
     await supabase!
       .from('applications')
-      .select(APP_COLUMNS)
+      .select(LEDGER_COLUMNS)
       .order('created_at', { ascending: false }),
   ) as unknown as Application[];
+}
+
+/** How many jobs they picked since `since`. */
+export async function countApplications(since: Date): Promise<number> {
+  if (isDemo) return [...demo.apps.values()].filter((a) => new Date(a.created_at) >= since).length;
+  const { count, error } = await supabase!.from('applications').select('id', { count: 'exact', head: true }).gte('created_at', since.toISOString());
+  if (error) throw new Error(error.message);
+  return count ?? 0;
 }
 
 export async function fetchApplication(id: string): Promise<Application | null> {
@@ -106,7 +135,7 @@ export async function reportApplication(id: string, status: AppStatus): Promise<
 
 export async function fetchJob(id: string): Promise<Job | null> {
   if (isDemo) return DEMO_JOBS.find((j) => j.id === id) ?? null;
-  return must(await supabase!.from('jobs').select('*').eq('id', id).maybeSingle());
+  return must(await supabase!.from('jobs').select(JOB_COLUMNS).eq('id', id).maybeSingle()) as unknown as Job | null;
 }
 
 export async function fetchProfile(): Promise<Profile> {
@@ -122,8 +151,7 @@ export async function updateProfile(patch: Partial<Omit<Profile, 'id'>>): Promis
     Object.assign(demo.profile, patch);
     return;
   }
-  const { data: { user } } = await supabase!.auth.getUser();
-  must(await supabase!.from('profiles').update(patch).eq('id', user!.id));
+  must(await supabase!.from('profiles').update(patch).eq('id', await uid()));
 }
 
 /** Standard screening answers (work authorization, sponsorship…), reused on every application. */
@@ -132,8 +160,8 @@ export async function saveAnswers(answers: Record<string, string>): Promise<void
     for (const [k, v] of Object.entries(answers)) demo.answers.set(k, v);
     return;
   }
-  const { data: { user } } = await supabase!.auth.getUser();
-  const rows = Object.entries(answers).map(([question_key, answer]) => ({ user_id: user!.id, question_key, answer }));
+  const user_id = await uid();
+  const rows = Object.entries(answers).map(([question_key, answer]) => ({ user_id, question_key, answer }));
   must(await supabase!.from('answers_bank').upsert(rows));
 }
 
@@ -181,9 +209,14 @@ export const fetchFormQuestions = (t: FormTarget): Promise<FormQuestion[]> => fe
 export async function draftAnswer(jobId: string, question: string, fresh = false): Promise<string | null> {
   if (isDemo) return null;
   const fn = await supabase!.functions.invoke('draft-answer', { body: { job_id: jobId, question, fresh } });
-  if (fn.error) {
-    const msg = await (fn.error as { context?: Response }).context?.json?.().catch(() => null);
-    throw new Error(msg?.error ?? fn.error.message);
-  }
+  if (fn.error) throw await functionError(fn.error);
   return (fn.data as { draft?: string } | null)?.draft ?? null;
+}
+
+/** Deletes the account and everything in it (resume files, answers, applications), then signs out here. */
+export async function deleteAccount(): Promise<void> {
+  if (isDemo) return;
+  const fn = await supabase!.functions.invoke('delete-account', { body: { confirm: 'delete' } });
+  if (fn.error) throw await functionError(fn.error);
+  await supabase!.auth.signOut({ scope: 'local' });
 }

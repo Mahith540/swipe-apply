@@ -99,9 +99,9 @@ function Feed({ onChoose }: { onChoose: () => void }) {
       </Animated.View>
 
       <View style={{ gap: 6 }}>
-        <Rule label="Private" text="Stored in your own locked folder. Only you and your applications use it." />
-        <Rule label="Honest" text="We only rephrase what's on it. We never add skills or experience." />
-        <Rule label="Free" text="Read by our own parser, so there's no AI bill and no key to set up." />
+        <Rule label="Private" text="Stored in your own locked folder. Replacing it deletes the old one." />
+        <Rule label="Honest" text="We only reorder what's on it. We never add skills or experience." />
+        <Rule label="Reading" text="Our own reader, no AI. Only when we draft a written answer does an outside AI see your resume’s contents, without your name, phone or email." />
       </View>
     </View>
   );

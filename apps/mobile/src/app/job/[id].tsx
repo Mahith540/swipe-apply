@@ -1,8 +1,9 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Notice } from '../../components/Notice';
 import { InkButton, OutlineKey } from '../../design/Buttons';
 import { alpha, Motif } from '../../design/Motif';
 import { ago, hash, ink, inkFor, LEVEL, motifFor, pay, ticketNo, usePaper } from '../../design/tokens';
@@ -10,6 +11,7 @@ import { Body, Display, Misprint, Mono, MonoBold, Serif } from '../../design/typ
 import { fetchJob, recordSwipe } from '../../lib/api';
 import { bus } from '../../lib/bus';
 import { fitLabel, scoreJob, type Fit } from '../../lib/fit';
+import { openLink } from '../../lib/links';
 import { success } from '../../lib/haptics';
 import { useSeeker } from '../../lib/useSeeker';
 import type { Job } from '../../lib/types';
@@ -21,30 +23,47 @@ export default function JobDetails() {
   const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
   const [job, setJob] = useState<Job | null | undefined>(undefined);
+  const [failed, setFailed] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const seeker = useSeeker();
 
   useEffect(() => {
-    fetchJob(id).then(setJob).catch(() => setJob(null));
+    fetchJob(id)
+      .then(setJob)
+      .catch(() => {
+        setFailed(true);
+        setJob(null);
+      });
   }, [id]);
 
   if (job === undefined) return <View style={{ flex: 1, backgroundColor: p.paper }} />;
   if (job === null)
     return (
       <View style={[styles.gone, { backgroundColor: p.paper }]}>
-        <Display size={34}>Pulled from the wall.</Display>
-        <Serif size={20} color={p.inkSoft}>This posting isn’t up anymore.</Serif>
+        <Display size={34}>{failed ? 'Jammed.' : 'Pulled from the wall.'}</Display>
+        <Serif size={20} color={p.inkSoft}>{failed ? 'Couldn’t load this posting. Check your connection and open it again.' : 'This posting isn’t up anymore.'}</Serif>
       </View>
     );
 
   const c = inkFor(job.company_name);
   const money = pay(job.salary_min, job.salary_max, job.salary_currency);
   const act = async (dir: 'left' | 'right') => {
-    await recordSwipe(job, dir);
+    setBusy(true);
+    setError(null);
+    try {
+      await recordSwipe(job, dir);
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+      return;
+    }
     if (dir === 'right') {
       success();
       bus.emit('ledger');
     }
-    router.back();
+    if (router.canGoBack()) router.back();
+    else router.replace('/');
   };
 
   const facts: [string, string][] = [
@@ -101,12 +120,17 @@ export default function JobDetails() {
               {para}
             </Body>
           ))}
-          <Pressable onPress={() => Linking.openURL(job.apply_url)} style={[styles.source, { borderColor: p.ink }]}>
+          {error && (
+            <View style={{ marginBottom: 14 }}>
+              <Notice text={error} action="ok" onAction={() => setError(null)} />
+            </View>
+          )}
+          <Pressable onPress={() => openLink(job.apply_url)} style={[styles.source, { borderColor: p.ink }]}>
             <MonoBold>{job.ats === 'himalayas' ? 'posting on Himalayas ↗' : 'original posting ↗'}</MonoBold>
           </Pressable>
           {job.ats === 'himalayas' && (
             // Their terms: listings from their API say where they came from, with a link back.
-            <Pressable onPress={() => Linking.openURL('https://himalayas.app')} hitSlop={8} style={{ marginTop: 10, alignSelf: 'flex-start' }}>
+            <Pressable onPress={() => openLink('https://himalayas.app')} hitSlop={8} style={{ marginTop: 10, alignSelf: 'flex-start' }}>
               <Mono color={p.inkSoft} style={{ textTransform: 'none' }}>Remote job found via Himalayas (himalayas.app)</Mono>
             </Pressable>
           )}
@@ -115,7 +139,7 @@ export default function JobDetails() {
 
       <View style={[styles.bar, { backgroundColor: alpha(p.paper, 0.96), borderColor: p.rule, paddingBottom: Math.max(insets.bottom, 16) }]}>
         <OutlineKey glyph="←" label="Pass" onPress={() => act('left')} />
-        <InkButton label="Apply" sub="we prep · you send" onPress={() => act('right')} />
+        <InkButton label="Apply" sub="we prep · you send" busy={busy} onPress={() => act('right')} />
       </View>
     </View>
   );

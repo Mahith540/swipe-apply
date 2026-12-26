@@ -64,7 +64,7 @@ const sheet = [
 ].map(([key, value]) => ({ key, value, label: key, group: 'you' })) as unknown as Parameters<typeof planAnswers>[0]['sheet'];
 const plan = (questions: FormQuestion[], bank: Record<string, string> = {}) =>
   planAnswers({ questions, jobLocation: 'Bengaluru, India', sheet, bank, workCountries: ['IN'] });
-const byName = (items: { name: string }[], n: string) => items.find((i) => i.name === n)!;
+const byName = <T extends { name: string }>(items: T[], n: string): T => items.find((i) => i.name === n)!;
 
 test('Lever: standard fields with roles, then each card question named cards[id][fieldN]', () => {
   const qs = leverQuestions(LEVER_HTML);

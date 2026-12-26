@@ -12,15 +12,18 @@ export default function TabsLayout() {
   const p = usePaper();
   const { session, loading } = useAuth();
   const signedIn = isDemo || !!session;
-  const [onboarded, setOnboarded] = useState<boolean | null>(null);
+  // Kept with the account it is about: someone else signing in on this phone starts from "don't know".
+  const me = session?.user.id ?? 'demo';
+  const [checked, setChecked] = useState<{ id: string; onboarded: boolean } | null>(null);
+  const onboarded = checked?.id === me ? checked.onboarded : null;
 
   // First run: send people through setup before the deck.
   useEffect(() => {
     if (!signedIn) return;
     fetchProfile()
-      .then((pr) => setOnboarded(!!pr.onboarded_at))
-      .catch(() => setOnboarded(true)); // never lock anyone out because a check failed
-  }, [signedIn, session?.user.id]);
+      .then((pr) => setChecked({ id: me, onboarded: !!pr.onboarded_at }))
+      .catch(() => setChecked({ id: me, onboarded: true })); // never lock anyone out because a check failed
+  }, [signedIn, me]);
 
   if (loading || (signedIn && onboarded === null)) {
     return (

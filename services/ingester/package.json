@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "ingest": "node --env-file-if-exists=.env src/index.ts",
-    "ingest:dry": "node src/index.ts --dry-run"
+    "ingest:dry": "node src/index.ts --dry-run",
+    "test": "node --test test/*.test.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.0"

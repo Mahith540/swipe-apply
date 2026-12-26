@@ -85,7 +85,7 @@ anon key are EAS environment variables (`production`), since a published bundle 
 5. Ingester keys: `cp services/ingester/.env.example services/ingester/.env` and fill in the URL and the **service-role** key
    (server only: never ship it in the app).
 6. Deploy the resume parser (free tier includes Edge Functions):
-   `npx supabase functions deploy parse-resume`
+   `npx supabase functions deploy parse-resume feed draft-answer delete-account`
 
 ## Resume parsing
 
@@ -142,7 +142,8 @@ backfill them. If the function is unreachable, the app falls back to `get_feed()
 
 ```bash
 npx supabase functions deploy feed
-node --test supabase/functions/_shared/*.test.ts services/ingester/test/*.test.ts   # 97 tests
+node --test supabase/functions/_shared/*.test.ts services/ingester/test/*.test.ts apps/mobile/test/*.test.mjs
+(cd supabase/tests && npm install && npm test)   # the database rules, in a throwaway Postgres
 ```
 
 ## Guided apply
@@ -233,6 +234,24 @@ draft from the student's own resume and the job post (`_shared/draft.ts`), saved
 npx supabase secrets set GROQ_API_KEY=...   # or Dashboard → Edge Functions → Secrets
 npx supabase functions deploy draft-answer
 ```
+
+## Security
+
+- **Who can read what:** every table has row level security; students reach only their own rows, signed-out
+  visitors reach nothing. `supabase/tests/rls.test.mjs` runs all migrations and then tries to break the rules.
+- **In-app forms:** the form is a real browser, so any page could load in it. Answers and the resume go only into
+  the known form hosts and the job's own site; anywhere else the app names the site and asks first
+  (`_shared/fillGuard.ts`). Pages can't open other apps, and what they send back is checked.
+- **Sign-in session:** in the iOS Keychain / Android Keystore (`lib/sessionStore.ts`), not plain storage. An APK
+  built before this keeps the old storage until it is replaced with a new build.
+- **AI drafts:** resume text goes to the AI provider without name, phone or email. Job posts are treated as
+  untrusted text. The daily allowance is counted in the database (`claim_draft`), not from rows students can edit.
+- **Leaving:** You → delete my account removes files, rows and the sign-in (`delete-account`). A replaced resume
+  is deleted too.
+- **Secrets:** the service key lives only in GitHub Actions secrets, the ingester's `.env` and Supabase itself.
+  Actions are pinned to commits, and `.github/workflows/checks.yml` runs every test without any secret.
+
+After changing the database, deploy in this order: `db push`, then the functions, then publish the app.
 
 ## Streams
 

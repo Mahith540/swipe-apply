@@ -4,7 +4,7 @@
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { Platform } from 'react-native';
-import { updateProfile } from './api';
+import { functionError, updateProfile } from './api';
 import { isDemo, supabase } from './supabase';
 
 import { PARSER_VERSION, type ParsedResume } from '../../../../supabase/functions/_shared/parseResume.ts';
@@ -65,7 +65,10 @@ let demoResume: Resume | null = null;
 
 /* ------------------------------------------------------------------ api */
 
-/** Uploads the PDF to the user's private folder, makes it primary, and parses it on the server. */
+/**
+ * Uploads the PDF to the user's private folder and parses it on the server. It becomes their resume only once it
+ * has been read: a PDF we can't read leaves the one they had in place.
+ */
 export async function uploadAndParse(file: PickedFile): Promise<Resume> {
   if (file.size != null && file.size > MAX_BYTES) throw new Error('That PDF is over 5 MB.');
 
@@ -84,7 +87,7 @@ export async function uploadAndParse(file: PickedFile): Promise<Resume> {
   }
 
   const sb = supabase!;
-  const { data: { user } } = await sb.auth.getUser();
+  const user = (await sb.auth.getSession()).data.session?.user;
   if (!user) throw new Error('Sign in first.');
 
   const bytes = await file.read();
@@ -96,24 +99,34 @@ export async function uploadAndParse(file: PickedFile): Promise<Resume> {
 
   const ins = await sb
     .from('resumes')
-    .insert({ user_id: user.id, storage_path: path, file_name: file.name, size_bytes: bytes.byteLength })
+    .insert({ user_id: user.id, storage_path: path, file_name: file.name.slice(0, 200), size_bytes: bytes.byteLength })
     .select('id')
     .single();
-  if (ins.error) throw new Error(ins.error.message);
-
-  const prim = await sb.rpc('set_primary_resume', { p_resume_id: ins.data.id });
-  if (prim.error) throw new Error(prim.error.message);
+  if (ins.error) {
+    await sb.storage.from('resumes').remove([path]).catch(() => {});
+    throw new Error('Couldn’t save that file. Try again.');
+  }
 
   const fn = await sb.functions.invoke('parse-resume', { body: { resume_id: ins.data.id } });
   if (fn.error) {
-    // The function returns a readable message in its JSON body.
-    const msg = await (fn.error as { context?: Response }).context?.json?.().catch(() => null);
-    throw new Error(msg?.error ?? fn.error.message);
+    const why = await functionError(fn.error);
+    await removeResumes([{ id: ins.data.id, storage_path: path }]).catch(() => {});
+    throw why;
   }
+  const prim = await sb.rpc('set_primary_resume', { p_resume_id: ins.data.id });
+  if (prim.error) throw new Error(prim.error.message);
 
   const resume = await fetchResume();
   if (!resume) throw new Error('Upload finished but the resume was not found.');
   return resume;
+}
+
+/** Deletes resumes and their files: the file first, so a failure never leaves one nobody can find. */
+async function removeResumes(rows: { id: string; storage_path: string }[]) {
+  if (!rows.length) return;
+  const files = await supabase!.storage.from('resumes').remove(rows.map((r) => r.storage_path));
+  if (files.error) throw files.error;
+  await supabase!.from('resumes').delete().in('id', rows.map((r) => r.id));
 }
 
 const RESUME_COLUMNS = 'id, file_name, status, parsed, error, created_at, confirmed_at';
@@ -144,9 +157,7 @@ async function reread(old: Resume): Promise<Resume> {
   if (!fresh || (fresh.version ?? 1) < PARSER_VERSION) throw new Error('Parser not updated yet.');
   if (old.status !== 'confirmed') return { ...old, parsed: fresh, status: 'parsed' };
   const kept: ParsedResume = { ...fresh, name: old.parsed!.name, gradYear: old.parsed!.gradYear, skills: old.parsed!.skills };
-  const r = await sb.from('resumes').update({ parsed: kept, status: 'confirmed', confirmed_at: old.confirmed_at }).eq('id', old.id);
-  if (r.error) throw new Error(r.error.message);
-  return { ...old, parsed: kept };
+  return { ...old, parsed: kept }; // the server kept the corrections and the "confirmed" mark as well
 }
 
 /**
@@ -165,5 +176,8 @@ export async function confirmResume(resume: Resume, edits: { name: string | null
   const r = await sb.from('resumes').update({ parsed, status: 'confirmed', confirmed_at: now }).eq('id', resume.id);
   if (r.error) throw new Error(r.error.message);
   await updateProfile({ full_name: edits.name, grad_year: edits.gradYear, skills: edits.skills });
+  // This one replaces the ones before it: don't keep old copies of someone's resume around. Best effort.
+  const old = await sb.from('resumes').select('id, storage_path').neq('id', resume.id).eq('is_primary', false);
+  if (old.data?.length) await removeResumes(old.data).catch(() => {});
   return { ...resume, parsed, status: 'confirmed' as const, confirmed_at: now };
 }

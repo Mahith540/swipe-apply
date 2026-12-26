@@ -1,5 +1,6 @@
 # Pulls fresh internship / fresher postings into Supabase every day, and marks taken-down ones inactive.
-# Free: a run takes ~3 minutes; private repos get 2,000 Actions minutes a month.
+# Free: Actions minutes don't count for a public repository.
+# Actions are pinned to exact commits: this job holds the database's secret key, and a tag can be moved.
 #
 # Needs two repository secrets (Settings → Secrets and variables → Actions):
 #   SUPABASE_URL               https://<project-ref>.supabase.co
@@ -33,15 +34,17 @@ jobs:
       run:
         working-directory: services/ingester
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: services/ingester/package-lock.json
 
-      - run: npm ci
+      - run: npm ci --ignore-scripts
 
       - name: Classifier tests
         run: node --test test/*.test.ts
@@ -50,8 +53,9 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          if [ "${{ inputs.dry_run }}" = "true" ]; then
+          if [ "$DRY_RUN" = "true" ]; then
             node src/index.ts --dry-run | grep -v '^    ·'
             exit "${PIPESTATUS[0]}"
           else

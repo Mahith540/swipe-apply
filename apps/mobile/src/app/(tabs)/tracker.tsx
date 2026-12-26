@@ -9,6 +9,7 @@ import {
 } from "react-native";
 import Animated, { FadeInDown, FadeInRight } from "react-native-reanimated";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { Notice } from "../../components/Notice";
 import { TAB_BAR_SPACE } from "../../components/TabBar";
 import { ink, inkFor, usePaper } from "../../design/tokens";
 import { Display, Mono, MonoBold, Serif } from "../../design/type";
@@ -71,7 +72,7 @@ const STATUS: Record<AppStatus, string> = {
 
 const day = (iso: string) =>
   new Date(iso)
-    .toLocaleDateString("en-US", { month: "short", day: "2-digit" })
+    .toLocaleDateString("en-IN", { month: "short", day: "2-digit" })
     .toUpperCase();
 
 /** Ledger: every application as a receipt line, with the pipeline as one printed bar. */
@@ -79,11 +80,15 @@ export default function Ledger() {
   const p = usePaper();
   const [apps, setApps] = useState<Application[]>([]);
   const [refreshing, setRefreshing] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   const load = useCallback(async () => {
     setRefreshing(true);
     try {
       setApps(await fetchApplications());
+      setFailed(false);
+    } catch {
+      setFailed(true); // keep showing what we had
     } finally {
       setRefreshing(false);
     }
@@ -132,6 +137,16 @@ export default function Ledger() {
             {apps.length === 1 ? "application" : "applications"} on the books
           </Serif>
         </View>
+
+        {failed && (
+          <View style={{ marginBottom: 18 }}>
+            <Notice
+              text="Couldn’t load your ledger. Check your connection."
+              action="retry"
+              onAction={load}
+            />
+          </View>
+        )}
 
         {/* pipeline bar */}
         <View style={[styles.bar, { borderColor: p.ink }]}>
